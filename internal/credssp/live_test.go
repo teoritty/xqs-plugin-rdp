@@ -13,23 +13,24 @@ import (
 	"xqs-plugin-rdp/internal/x224"
 )
 
-// Живая проверка CredSSP против настоящего NLA-сервера.
+// A live CredSSP check against a real NLA server.
 //
-// Она выключена по умолчанию и включается переменными окружения:
+// It is off by default and enabled by environment variables:
 //
-//	XQS_RDP_TEST_HOST=192.168.31.38:3389
+//	XQS_RDP_TEST_HOST=<host>:3389
 //	XQS_RDP_TEST_USER=...
 //	XQS_RDP_TEST_PASS=...
-//	XQS_RDP_TEST_DOMAIN=...        (необязательно)
+//	XQS_RDP_TEST_DOMAIN=...        (optional)
 //
-// Почему она вообще нужна. Всё остальное в этом пакете проверяется структурно:
-// DER round-trip, хеши против независимого счёта, кодировка UTF-16. Но сойдётся
-// ли ЦЕПОЧКА — порядок сообщений, порядок «подпись перед данными» в GSS-обёртке,
-// момент отправки nonce — структурными тестами не проверяется никак. Публичных
-// векторов MS-CSSP нет. Единственный судья здесь — сервер.
+// Why it is needed at all. Everything else in this package is checked
+// structurally: DER round-trip, hashes against an independent computation,
+// UTF-16 encoding. But whether the CHAIN holds — message order, the
+// "signature before data" order in the GSS wrapper, the moment the nonce is
+// sent — structural tests cannot verify any of that. There are no public
+// MS-CSSP vectors. The only judge here is the server.
 //
-// Почему она не в CI по умолчанию: ей нужны реальные учётные данные, а класть
-// их в репозиторий нельзя. См. README раздела «Тестирование».
+// Why it is not in CI by default: it needs real credentials, and those cannot
+// live in the repository.
 func TestLiveCredSSP(t *testing.T) {
 	host := os.Getenv("XQS_RDP_TEST_HOST")
 	user := os.Getenv("XQS_RDP_TEST_USER")
@@ -47,7 +48,7 @@ func TestLiveCredSSP(t *testing.T) {
 		t.Fatalf("дедлайн: %v", err)
 	}
 
-	// 1. X.224: просим HYBRID, как это будет делать плагин.
+	// 1. X.224: ask for HYBRID, the way the plugin will.
 	cr, err := x224.RewriteRequestForServer(browserStyleRequest())
 	if err != nil {
 		t.Fatalf("RewriteRequestForServer: %v", err)
@@ -69,10 +70,19 @@ func TestLiveCredSSP(t *testing.T) {
 	}
 	t.Logf("X.224: сервер выбрал HYBRID, флаги %#x", cc.Flags)
 
-	// 2. TLS. Проверку сертификата средствами crypto/tls отключаем намеренно:
-	// RDP-серверы самоподписаны, и подлинность устанавливает internal/trust по
-	// отпечатку, а не цепочка доверия, которой у них нет.
-	tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true}) //nolint:gosec // подлинность проверяется по отпечатку ниже
+	// 2. TLS. Certificate verification by crypto/tls is deliberately off:
+	// RDP servers are self-signed, and authenticity is established by
+	// internal/trust via the fingerprint, not by a trust chain they do not have.
+	//
+	// MaxVersion TLS 1.2 mirrors the production config (proxy.nlaTLSConfig):
+	// Windows 11 aborts the TLS connection as soon as CredSSP attaches to a
+	// TLS 1.3 session, so testing the CredSSP chain over 1.3 tests nothing.
+	// Set XQS_RDP_TEST_MAX_TLS=1.3 to reproduce that abort on purpose.
+	tlsCfg := &tls.Config{InsecureSkipVerify: true, MaxVersion: tls.VersionTLS12} //nolint:gosec // authenticity is checked by fingerprint below
+	if os.Getenv("XQS_RDP_TEST_MAX_TLS") == "1.3" {
+		tlsCfg.MaxVersion = tls.VersionTLS13
+	}
+	tlsConn := tls.Client(conn, tlsCfg)
 	if err := tlsConn.Handshake(); err != nil {
 		t.Fatalf("TLS: %v", err)
 	}
@@ -86,9 +96,9 @@ func TestLiveCredSSP(t *testing.T) {
 	}
 	t.Logf("TLS: %s, отпечаток сервера %s", tls.VersionName(tlsConn.ConnectionState().Version), fp)
 
-	// 3. CredSSP поверх TLS.
-	// Привязка считается от содержимого BIT STRING, а не от SPKI целиком — см.
-	// trust.SubjectPublicKey.
+	// 3. CredSSP over TLS.
+	// The binding is computed over the BIT STRING contents, not the whole SPKI
+	// — see trust.SubjectPublicKey.
 	pubKey, err := trust.SubjectPublicKey(certs[0].Raw)
 	if err != nil {
 		t.Fatalf("SubjectPublicKey: %v", err)
@@ -103,9 +113,9 @@ func TestLiveCredSSP(t *testing.T) {
 		return
 	}
 
-	// Отказ по учётным данным — это тоже результат, и хороший: он означает, что
-	// сервер разобрал наши TSRequest, довёл NTLM до конца и ответил по существу.
-	// Провалом является только то, что до этого места не дошло.
+	// Refusal on the credentials is also a result, and a good one: it means the
+	// server parsed our TSRequests, completed NTLM and answered on the merits.
+	// Only failing to reach this point counts as a failure.
 	var rejected *credssp.ErrRejected
 	if errors.As(err, &rejected) {
 		t.Fatalf("CredSSP: %v. Дойдя до этого места, сервер уже разобрал наши TSRequest "+
@@ -115,8 +125,8 @@ func TestLiveCredSSP(t *testing.T) {
 	t.Fatalf("CredSSP: %v", err)
 }
 
-// browserStyleRequest собирает X.224 Connection Request такой же формы, какую
-// шлёт ironrdp-web: cookie + NEG_REQ с одним SSL.
+// browserStyleRequest builds an X.224 Connection Request in the same shape
+// ironrdp-web sends: cookie + NEG_REQ with SSL only.
 func browserStyleRequest() []byte {
 	cookie := []byte("Cookie: mstshash=xqs\r\n")
 	body := append([]byte{0xE0, 0x00, 0x00, 0x00, 0x00, 0x00}, cookie...)

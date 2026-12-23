@@ -1,10 +1,11 @@
-// Package proxy — единственное место, где сходятся x224, cleanpath, trust и
-// credssp.
+// Package proxy is the only place where x224, cleanpath, trust and credssp
+// meet.
 //
-// Здесь живёт точка отсечения из §1 спеки целиком: браузеру возвращается
-// Connect Confirm с selected = SSL, а весь NLA выполняется тут, между двумя
-// недоверенными сторонами. После Handshake плагин байты не разбирает — начинается
-// сырой релей.
+// The cutoff point lives here in full: the browser gets back a Connect
+// Confirm with selected = SSL, and all of NLA happens here, between two
+// untrusted sides. The rationale and the only exception to "we don't parse"
+// are in mcs.go. After Handshake the plugin parses no bytes — raw relaying
+// begins.
 package proxy
 
 import (
@@ -24,55 +25,56 @@ import (
 	"xqs-plugin-rdp/internal/x224"
 )
 
-// handshakeTimeout ограничивает рукопожатие целиком.
+// handshakeTimeout bounds the handshake as a whole.
 //
-// Оно складывается из дозвона, TLS и трёх сообщений NTLM. Отдельные таймауты на
-// каждый шаг дали бы сумму, которую невозможно назвать пользователю; один общий
-// отвечает на его единственный вопрос — сколько ждать.
+// It adds up the dial, TLS and the three NTLM messages. Separate timeouts per
+// step would give a sum that is impossible to state to the user; one shared
+// timeout answers their only question — how long to wait.
 const handshakeTimeout = 30 * time.Second
 
-// Target — то, к чему подключаемся. Всё это приходит из session.connect.fields,
-// то есть от хоста, а не из браузера.
+// Target is what we connect to. All of it comes from session.connect.fields,
+// i.e. from the host, not from the browser.
 type Target struct {
-	// Address — «хост:порт». Берётся ТОЛЬКО отсюда. Адрес из RDCleanPath-запроса
-	// игнорируется: его пишет iframe, и доверие к нему означало бы, что
-	// скомпрометированная страница может заставить плагин дозвониться куда
-	// угодно в локальной сети под нашим allowArbitraryOutbound.
+	// Address is "host:port". Taken ONLY from here. The address in the
+	// RDCleanPath request is ignored: the iframe writes it, and trusting it
+	// would mean a compromised page could make the plugin dial anything on
+	// the local network under our allowArbitraryOutbound.
 	Address string
-	// VerifyPeer спрашивает у ядра, доверяем ли мы тому, кто на том конце.
+	// VerifyPeer asks the core whether we trust whoever is on the other end.
 	//
-	// Функция, а не отпечаток в поле: решение принимает пользователь, а помнит
-	// ядро. Плагину при isolation per-session помнить негде — каталог данных
-	// живёт ровно одну сессию, — и хранить доверие тут значило бы обещать то,
-	// чего мы сдержать не можем.
+	// A function, not a fingerprint in a field: the user decides, the core
+	// remembers. With per-session isolation the plugin has nowhere to
+	// remember — the data directory lives for exactly one session — and
+	// keeping trust here would promise what we cannot keep.
 	//
-	// nil — отказ подключаться. Проверка, которую забыли подключить, не должна
-	// молча превращаться в её отсутствие.
+	// nil — refuse to connect. A check that was forgotten in the wiring must
+	// not silently turn into its absence.
 	VerifyPeer  func(ctx context.Context, material []byte) (bool, error)
 	Credentials credssp.Credentials
 }
 
-// ErrPeerNotTrusted — ядро не подтвердило сервер.
+// ErrPeerNotTrusted — the core did not confirm the server.
 //
-// Отдельная ошибка, а не текст: вызывающий обязан отличить её от сбоя. Ядро в
-// этот момент уже спросило пользователя и перевело сессию в ожидание решения,
-// поэтому сообщать поверх этого об ошибке значило бы затереть заданный вопрос
-// ответом «не удалось».
+// A distinct error, not a message: the caller must tell it apart from a
+// failure. At this point the core has already asked the user and moved the
+// session into a waiting-for-decision state, so reporting an error on top of
+// that would overwrite the question already asked with "failed".
 var ErrPeerNotTrusted = errors.New("proxy: сервер не подтверждён пользователем")
 
-// ErrNoPeerVerifier — цель собрана без проверки доверия.
+// ErrNoPeerVerifier — the target was built without a trust check.
 var ErrNoPeerVerifier = errors.New("proxy: не задана проверка доверия к серверу")
 
-// Handshake проводит рукопожатие между браузером и RDP-сервером.
+// Handshake performs the handshake between the browser and the RDP server.
 //
-// browser — открытый поток к embed-iframe, server — сырой TCP к RDP-серверу.
-// Возвращает поток к серверу ВНУТРИ TLS: именно между ним и browser дальше идёт
-// сырой релей.
+// browser is the open stream to the embed-iframe, server is raw TCP to the
+// RDP server. Returns the stream to the server INSIDE TLS: raw relaying
+// between it and browser is what follows.
 //
-// Порядок шагов не переставляется. В частности, отпечаток проверяется ДО
-// CredSSP: привязка к ключу защищает разговор с тем, с кем мы фактически
-// говорим, и запускать аутентификацию, ещё не зная, кто на том конце, значит
-// предъявлять учётные данные неизвестно кому.
+// The step order is not reorderable. In particular, the fingerprint is
+// checked BEFORE CredSSP: key pinning protects the conversation with whoever
+// we are actually talking to, and starting authentication without yet
+// knowing who is on the other end means presenting credentials to an unknown
+// party.
 func Handshake(ctx context.Context, browser, server net.Conn, target Target) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
@@ -86,8 +88,9 @@ func Handshake(ctx context.Context, browser, server net.Conn, target Target) (ne
 		return nil, err
 	}
 
-	// Адрес из запроса не используется, но расхождение с тем, что дал хост,
-	// стоит увидеть: это либо подменённая страница, либо наше недопонимание.
+	// The address from the request is not used, but a mismatch with what the
+	// host gave is worth seeing: either a substituted page or our
+	// misunderstanding.
 	if req.Destination != "" && req.Destination != target.Address {
 		slog.Warn("proxy: браузер запросил другой адрес — игнорируется",
 			"browserDestination", req.Destination, "hostDestination", target.Address)
@@ -107,13 +110,14 @@ func Handshake(ctx context.Context, browser, server net.Conn, target Target) (ne
 		return nil, fmt.Errorf("proxy: отправка RDCleanPath-ответа: %w", err)
 	}
 
-	// Последний шаг рукопожатия: первое сообщение браузера правится и уходит
-	// серверу. Дальше поток не разбирается совсем.
+	// The last handshake step: the browser's first message is patched and
+	// sent to the server. From here on the stream is not parsed at all.
 	if err := forwardConnectInitial(browser, serverTLS, leg.selected); err != nil {
 		return nil, err
 	}
 
-	// Дедлайны рукопожатия сняты: дальше поток живёт без общего срока.
+	// The handshake deadlines are cleared: from here the stream lives
+	// without a shared deadline.
 	_ = browser.SetDeadline(time.Time{})
 	_ = server.SetDeadline(time.Time{})
 	return serverTLS, nil
@@ -131,22 +135,42 @@ func readRequest(browser net.Conn) (cleanpath.Request, error) {
 	return req, nil
 }
 
-// serverLeg — серверная половина, доведённая до готовности к релею.
+// serverLeg is the server half, brought up to relay readiness.
 //
-// Структура, а не три возврата подряд: connectConfirm и chain — это разные
-// вещи одинакового вида ([]byte и [][]byte легко перепутать местами глазами,
-// хоть и не компилятором), и обе уезжают браузеру в одном ответе.
+// A struct rather than three returns in a row: connectConfirm and chain are
+// different things of the same shape ([]byte and [][]byte are easy to swap
+// by eye, though not by the compiler), and both go to the browser in one
+// response.
 type serverLeg struct {
 	tls   net.Conn
 	chain [][]byte
-	// selected — протокол, который выбрал сервер. Браузеру он не сообщается
-	// (тот его отвергнет), но именно его сервер ждёт обратно в MCS.
+	// selected is the protocol the server chose. It is not reported to the
+	// browser (which would reject it), but it is exactly what the server
+	// expects back in MCS.
 	selected uint32
 }
 
-// connectServer доводит серверную половину до готового к релею TLS-потока.
+// nlaTLSConfig is the TLS config for the CredSSP leg.
+//
+// MaxVersion is TLS 1.2 on purpose, and this is not conservatism: the live
+// Windows 11 (build 26300) RDP listener aborts the TLS connection with an
+// internal_error alert the moment CredSSP attaches to a TLS 1.3 session —
+// the first TSRequest never gets an answer. Over TLS 1.2 the same server
+// completes NTLM and answers on the merits. Verified on localhost against
+// that listener; the same cap is what FreeRDP (/tls:enforce:1.2), Boundary
+// and every grdp fork ship. The listener is fine with 1.2 — nothing is lost
+// except Schannel's post-handshake crash.
+func nlaTLSConfig() *tls.Config {
+	return &tls.Config{
+		InsecureSkipVerify: true, //nolint:gosec // authenticity is checked by fingerprint, see connectServer
+		MinVersion:         tls.VersionTLS12,
+		MaxVersion:         tls.VersionTLS12,
+	}
+}
+
+// connectServer brings the server half up to a relay-ready TLS stream.
 func connectServer(ctx context.Context, server net.Conn, browserCR []byte, target Target) (serverLeg, error) {
-	// 1. X.224: просим у сервера NLA, что бы ни просил браузер.
+	// 1. X.224: ask the server for NLA, whatever the browser asked for.
 	cr, err := x224.RewriteRequestForServer(browserCR)
 	if err != nil {
 		return serverLeg{}, fmt.Errorf("proxy: перезапись Connection Request: %w", err)
@@ -160,35 +184,41 @@ func connectServer(ctx context.Context, server net.Conn, browserCR []byte, targe
 	}
 	cc, err := x224.ParseConnectConfirm(raw)
 	if err != nil {
-		// NegotiationFailure долетает сюда как есть: у него внутри код, по
-		// которому пользователь поймёт, что делать.
+		// NegotiationFailure arrives here as-is: it carries a code inside
+		// that tells the user what to do.
 		return serverLeg{}, fmt.Errorf("proxy: %w", err)
 	}
 	if err := x224.RequireHybrid(cc.Selected); err != nil {
 		return serverLeg{}, fmt.Errorf("proxy: %w", err)
 	}
 
-	// 2. TLS. Проверку цепочки средствами crypto/tls отключаем осознанно:
-	// RDP-серверы самоподписаны, цепочки доверия у них нет, и подлинность
-	// устанавливается по отпечатку — строкой ниже, а не «потом когда-нибудь».
-	tlsConn := tls.Client(server, &tls.Config{
-		InsecureSkipVerify: true, //nolint:gosec // подлинность проверяется по отпечатку, см. ниже
-		MinVersion:         tls.VersionTLS12,
-	})
+	// 2. TLS. Chain verification via crypto/tls is disabled deliberately:
+	// RDP servers are self-signed, they have no trust chain, and
+	// authenticity is established by fingerprint — one line below, not
+	// "sometime later".
+	tlsConn := tls.Client(server, nlaTLSConfig())
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		return serverLeg{}, fmt.Errorf("proxy: TLS с сервером: %w", err)
 	}
+	// Version name in the log: Windows 11 negotiates TLS 1.3 by default, and
+	// CredSSP over TLS 1.3 with Schannel is a known abort — when the server
+	// kills the first TSRequest, the version line is what tells the two
+	// diagnoses apart.
+	state := tlsConn.ConnectionState()
+	slog.Debug("proxy: TLS с сервером согласован",
+		"version", tls.VersionName(state.Version),
+		"cipher", tls.CipherSuiteName(state.CipherSuite))
 	certs := tlsConn.ConnectionState().PeerCertificates
 	if len(certs) == 0 {
 		return serverLeg{}, errors.New("proxy: сервер не прислал сертификат")
 	}
 
-	// 3. Кто на том конце. До CredSSP, а не после.
+	// 3. Who is on the other end. Before CredSSP, not after.
 	if err := verifyPeer(ctx, certs[0].Raw, target); err != nil {
 		return serverLeg{}, err
 	}
 
-	// 4. NLA. Пароль дальше этой функции не уходит.
+	// 4. NLA. The password never travels beyond this function.
 	pubKey, err := trust.SubjectPublicKey(certs[0].Raw)
 	if err != nil {
 		return serverLeg{}, err
@@ -204,42 +234,45 @@ func connectServer(ctx context.Context, server net.Conn, browserCR []byte, targe
 	return serverLeg{tls: tlsConn, chain: chain, selected: cc.Selected}, nil
 }
 
-// browserResponse собирает RDCleanPath-ответ браузеру.
+// browserResponse assembles the RDCleanPath response for the browser.
 //
-// Connect Confirm называет SSL, а не то, что выбрал сервер. Это не небрежность
-// и не упрощение: клиент объявляет только SSL (страница отключает CredSSP) и
-// отвергает ответ с любым другим протоколом — «client advertised SSL, but
-// server selected HYBRID», ironrdp-connector/src/lib.rs:409. Проверено на
-// стенде: с HYBRID клиент закрывает сокет, не отправив ни байта.
+// Connect Confirm names SSL, not what the server selected. This is not
+// carelessness or simplification: the client advertises only SSL (the page
+// turns CredSSP off) and rejects a response naming any other protocol —
+// "client advertised SSL, but server selected HYBRID",
+// ironrdp-connector/src/lib.rs:409. Verified on the live test rig: with
+// HYBRID the client closes the socket without sending a byte.
 //
-// Расплата за это — правка одного поля в первом MCS-сообщении, см. mcs.go.
+// The price for this is a patch of one field in the first MCS message, see
+// mcs.go.
 //
-// Флаги нулевые намеренно: они относятся к возможностям, о которых с браузером
-// договариваться не о чем.
+// The flags are zero on purpose: they concern capabilities there is nothing
+// to negotiate with the browser about.
 func browserResponse(leg serverLeg, addr string) ([]byte, error) {
 	return cleanpath.BuildResponse(connectConfirmForBrowser(), leg.chain, addr)
 }
 
-// connectConfirmForBrowser собирает Connection Confirm с selected = SSL.
+// connectConfirmForBrowser builds a Connection Confirm with selected = SSL.
 func connectConfirmForBrowser() []byte {
 	out := []byte{0x03, 0x00, 0x00, 0x13, 0x0E, 0xD0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x08, 0x00}
 	return binary.LittleEndian.AppendUint32(out, x224.ProtocolSSL)
 }
 
-// forwardConnectInitial принимает от браузера первое сообщение после точки
-// отсечения, исправляет в нём заявленный протокол и отправляет серверу.
+// forwardConnectInitial takes the browser's first message after the cutoff
+// point, fixes the protocol it advertises and sends it to the server.
 //
-// Читается ровно один TPKT-пакет: за ним сразу идёт поток, который мы больше не
-// разбираем, и лишний прочитанный байт увёл бы его у релея.
+// Exactly one TPKT packet is read: right after it comes the stream we no
+// longer parse, and one extra read byte would steal it from the relay.
 func forwardConnectInitial(browser io.Reader, server io.Writer, selected uint32) error {
 	pdu, err := x224.ReadPDU(browser)
 	if err != nil {
 		return fmt.Errorf("proxy: чтение MCS Connect Initial: %w", err)
 	}
 	if !patchServerSelectedProtocol(pdu, selected) {
-		// Поле необязательное. Не найдя его, идём дальше: сервер такому
-		// клиенту ничего не предъявит, а обрывать подключение из-за
-		// отсутствия того, что и не обязано быть, — хуже.
+		// The field is optional. Not finding it, we move on: the server has
+		// nothing to fault such a client with, and tearing the connection
+		// down over the absence of something that never had to be there is
+		// worse.
 		slog.Warn("proxy: в MCS Connect Initial нет CS_CORE — протокол не исправлен")
 	}
 	if _, err := server.Write(pdu); err != nil {
@@ -248,11 +281,12 @@ func forwardConnectInitial(browser io.Reader, server io.Writer, selected uint32)
 	return nil
 }
 
-// verifyPeer спрашивает ядро, тот ли это сервер.
+// verifyPeer asks the core whether this is the right server.
 //
-// Материал уходит целиком, отпечаток считает ядро. Прислать готовый отпечаток
-// значило бы позволить показать пользователю одно значение, а запомнить
-// другое; здесь мы отпечаток считаем только чтобы назвать сервер в журнале.
+// The material goes over in full; the core computes the fingerprint. Sending
+// a ready-made fingerprint would allow showing the user one value while
+// remembering another; here we compute the fingerprint only to name the
+// server in the log.
 func verifyPeer(ctx context.Context, certDER []byte, target Target) error {
 	if target.VerifyPeer == nil {
 		return ErrNoPeerVerifier
@@ -275,13 +309,13 @@ func verifyPeer(ctx context.Context, certDER []byte, target Target) error {
 	return ErrPeerNotTrusted
 }
 
-// ReportError сообщает браузеру, что подключение не состоялось.
+// ReportError tells the browser that the connection did not happen.
 //
-// Без этого он показывает таймаут: страница ждёт RDCleanPath-ответа, которого
-// уже не будет, и пользователь видит пустой экран вместо причины. Текст ошибки
-// сюда не передаётся намеренно — в RDCleanPathErr для него нет места, а
-// придумывать канал ради этого значило бы расширять формат; настоящая причина
-// уходит в updateState и в лог.
+// Without this it shows a timeout: the page waits for an RDCleanPath
+// response that will never come, and the user sees a blank screen instead of
+// a reason. The error text is deliberately not passed here — RDCleanPathErr
+// has no room for it, and inventing a channel for that would mean extending
+// the format; the real reason goes into updateState and into the log.
 func ReportError(browser io.Writer) {
 	msg, err := cleanpath.BuildError(cleanpath.ErrCodeGeneral)
 	if err != nil {
