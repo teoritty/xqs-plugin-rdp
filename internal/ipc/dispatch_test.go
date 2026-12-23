@@ -76,8 +76,8 @@ func TestDispatcherRoutesBinaryFramesToSink(t *testing.T) {
 	}
 }
 
-// JSON-RPC на ненулевом канале — не управляющая плоскость. Канал 0 определяет
-// плоскость, а не kind: иначе чужой канал смог бы вызывать наши методы.
+// JSON-RPC on a non-zero channel is not the control plane. Channel 0 decides
+// the plane, not kind: otherwise someone else's channel could call our methods.
 func TestDispatcherTreatsNonZeroChannelAsData(t *testing.T) {
 	var in, out bytes.Buffer
 	if err := ipc.WriteFrame(&in, ipc.Frame{Kind: ipc.KindJSONRPC, ChannelID: 9, Payload: []byte(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)}); err != nil {
@@ -123,8 +123,8 @@ func TestDispatcherDoesNotAnswerNotifications(t *testing.T) {
 	}
 }
 
-// Неизвестная нотификация — норма: хост шлёт то, что ему нужно, и молчание
-// правильнее ошибки, на которую он всё равно не смотрит.
+// An unknown notification is normal: the host sends what it needs, and
+// silence is more correct than an error it never looks at anyway.
 func TestDispatcherIgnoresUnknownNotification(t *testing.T) {
 	var in, out bytes.Buffer
 	writeReq(t, &in, `{"jsonrpc":"2.0","method":"session.somethingNew"}`)
@@ -174,8 +174,8 @@ func TestDispatcherReturnsParseError(t *testing.T) {
 	}
 }
 
-// Паника обработчика не должна ронять процесс: ядро увидело бы смерть как крэш
-// и запустило recovery, а пользователь — мигнувшую вкладку.
+// A handler panic must not bring the process down: the core would see the
+// death as a crash and start recovery, and the user would see a tab blink out.
 func TestDispatcherRecoversHandlerPanic(t *testing.T) {
 	var in, out bytes.Buffer
 	writeReq(t, &in, `{"jsonrpc":"2.0","id":3,"method":"boom"}`)
@@ -195,8 +195,9 @@ func TestDispatcherRecoversHandlerPanic(t *testing.T) {
 	}
 }
 
-// Паника в обработчике НОТИФИКАЦИИ тоже не роняет процесс, но и ответа не
-// порождает: отвечать на нотификацию нельзя даже когда очень хочется.
+// A panic in a NOTIFICATION handler also does not bring the process down, but
+// produces no reply either: answering a notification is forbidden even when
+// it is very tempting.
 func TestDispatcherRecoversPanicInNotificationWithoutAnswering(t *testing.T) {
 	var in, out bytes.Buffer
 	writeReq(t, &in, `{"jsonrpc":"2.0","method":"boom"}`)
@@ -213,7 +214,7 @@ func TestDispatcherRecoversPanicInNotificationWithoutAnswering(t *testing.T) {
 
 func TestDispatcherStopsOnProtocolViolation(t *testing.T) {
 	var out bytes.Buffer
-	raw := []byte{0x00, 0x00, 0x00, 0x01, 0x09, 0x00, 0x00, 0x00, 0x00, 0xAA} // kind 0x09 зарезервирован
+	raw := []byte{0x00, 0x00, 0x00, 0x01, 0x09, 0x00, 0x00, 0x00, 0x00, 0xAA} // kind 0x09 is reserved
 	d := ipc.NewDispatcher(&out)
 	err := d.Serve(bytes.NewReader(raw))
 	if !errors.Is(err, ipc.ErrProtocol) {
@@ -221,8 +222,8 @@ func TestDispatcherStopsOnProtocolViolation(t *testing.T) {
 	}
 }
 
-// Чистый конец потока — это нормальное завершение, а не ошибка: хост закрыл
-// stdio, потому что сессия кончилась.
+// A clean end of stream is a normal completion, not an error: the host closed
+// stdio because the session ended.
 func TestDispatcherServeReturnsNilOnEOF(t *testing.T) {
 	var out bytes.Buffer
 	d := ipc.NewDispatcher(&out)

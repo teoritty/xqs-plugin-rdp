@@ -12,7 +12,7 @@ import (
 	"xqs-plugin-rdp/internal/transport"
 )
 
-// fakeHost изображает шину: запоминает вызовы и отвечает по заданному правилу.
+// fakeHost stands in for the bus: it records calls and answers by a given rule.
 type fakeHost struct {
 	mu       sync.Mutex
 	calls    []string
@@ -62,10 +62,11 @@ func (h *fakeHost) SendChannelFrame(channelID uint32, payload []byte) error {
 	return nil
 }
 
-// SendCreditFrame учитывается ОТДЕЛЬНО от данных. Раздельный учёт здесь не
-// педантизм: ровно потому, что прошлая версия фейка складывала их в одну кучу,
-// тест «кредит выдан» проходил, пока кредит уходил как данные канала — и мусор
-// доезжал до браузера и до RDP-сервера.
+// SendCreditFrame is accounted SEPARATELY from data. Separate accounting is
+// not pedantry here: exactly because an earlier version of the fake lumped
+// them together, the "credit was granted" test passed while credit was
+// leaving as channel data — and garbage reached both the browser and the RDP
+// server.
 func (h *fakeHost) SendCreditFrame(channelID uint32, payload []byte) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -103,8 +104,8 @@ func TestManagerOpenUsesPurposeLimits(t *testing.T) {
 		purpose  transport.Purpose
 		maxFrame int
 	}{
-		// embed-stream режется на 64 KiB, а не на общий мегабайт: превышение
-		// здесь — протокольное нарушение, а не backpressure.
+		// embed-stream is cut at 64 KiB, not at the shared megabyte: exceeding
+		// here is a protocol violation, not backpressure.
 		{transport.PurposeEmbedStream, 64 << 10},
 		{transport.PurposeTCPRelay, 1 << 20},
 	}
@@ -118,7 +119,7 @@ func TestManagerOpenUsesPurposeLimits(t *testing.T) {
 			}
 			defer conn.Close()
 
-			// Пишем ровно на один байт больше потолка: должно уйти двумя фреймами.
+			// Write exactly one byte over the ceiling: it must go out as two frames.
 			if _, err := conn.Write(make([]byte, tc.maxFrame+1)); err != nil {
 				t.Fatalf("Write: %v", err)
 			}
@@ -198,8 +199,8 @@ func TestManagerRoutesDataToConn(t *testing.T) {
 	}
 }
 
-// Фрейм на закрытый канал — no-op, а не ошибка: у channel.close нулевой grace
-// period, и разминуться с ним в полёте — норма.
+// A frame for a closed channel is a no-op, not an error: channel.close has a
+// zero grace period, and crossing with one in flight is normal.
 func TestManagerDropsFramesForUnknownChannel(t *testing.T) {
 	m := transport.NewManager(newFakeHost(1))
 	m.OnFrame(999, 0x02, []byte("nobody home"))
@@ -215,14 +216,14 @@ func TestManagerAppliesCredit(t *testing.T) {
 	}
 	defer conn.Close()
 
-	// Начальный кредит tcp-relay — 4 ФРЕЙМА, а не 4 байта: при потолке в
-	// мегабайт короткая запись тратит ровно один кредит.
+	// The initial tcp-relay credit is 4 FRAMES, not 4 bytes: with a megabyte
+	// ceiling a short write spends exactly one credit.
 	for i := 0; i < 4; i++ {
 		if _, err := conn.Write([]byte("x")); err != nil {
 			t.Fatalf("Write #%d: %v", i, err)
 		}
 	}
-	// Окно исчерпано — следующая запись обязана ждать пополнения.
+	// The window is exhausted — the next write must wait for replenishment.
 	credit := make([]byte, 8)
 	binary.BigEndian.PutUint32(credit[0:4], 7)
 	binary.BigEndian.PutUint32(credit[4:8], 4)
@@ -249,9 +250,9 @@ func TestManagerAppliesCredit(t *testing.T) {
 	}
 }
 
-// Идентификатор канала есть и в заголовке, и в теле кредитного фрейма.
-// Расхождение означает, что мы неверно поняли формат: применить кредит
-// «куда-нибудь» хуже, чем не применить его вовсе.
+// The channel id appears in both the header and the body of a credit frame.
+// A mismatch means we misunderstood the format: applying credit "somewhere" is
+// worse than not applying it at all.
 func TestManagerIgnoresCreditAddressedElsewhere(t *testing.T) {
 	h := newFakeHost(7)
 	m := transport.NewManager(h)
@@ -262,12 +263,12 @@ func TestManagerIgnoresCreditAddressedElsewhere(t *testing.T) {
 	defer conn.Close()
 
 	credit := make([]byte, 8)
-	binary.BigEndian.PutUint32(credit[0:4], 8) // не тот канал
+	binary.BigEndian.PutUint32(credit[0:4], 8) // the wrong channel
 	binary.BigEndian.PutUint32(credit[4:8], 100)
 	m.OnFrame(7, 0x03, credit)
 
-	// Тратим начальные 4 кредита по одному фрейму; пятая запись обязана
-	// упереться в дедлайн, а не проехать на чужом кредите.
+	// Spend the initial 4 credits one frame each; the fifth write must hit the
+	// deadline, not ride on someone else's credit.
 	for i := 0; i < 4; i++ {
 		if _, err := conn.Write([]byte("x")); err != nil {
 			t.Fatalf("Write #%d: %v", i, err)
@@ -293,13 +294,14 @@ func TestManagerIgnoresMalformedCredit(t *testing.T) {
 	m.OnFrame(7, 0x09, []byte{1})
 }
 
-// Прочитанные фреймы обязаны превращаться в кредит, уходящий хосту ОТДЕЛЬНЫМ
-// видом фрейма (kind=0x03), а не как данные канала.
+// Consumed frames must turn into credit that goes to the host as a SEPARATE
+// frame kind (kind=0x03), not as channel data.
 //
-// Предыдущая версия этого теста проверяла, что грант ушёл через
-// SendChannelFrame, — то есть закрепляла дефект как ожидаемое поведение.
-// Проявился он только на живом стенде: восемь байт кредита доехали до браузера
-// и до RDP-сервера как содержимое потока, и оба конца оборвали соединение.
+// An earlier version of this test asserted that the grant went through
+// SendChannelFrame — i.e. it enshrined the defect as expected behavior. It
+// only surfaced on a live rig: eight bytes of credit arrived at the browser
+// and at the RDP server as stream content, and both ends dropped the
+// connection.
 func TestManagerGrantsCreditAsCreditFrameNotData(t *testing.T) {
 	h := newFakeHost(4)
 	m := transport.NewManager(h)
@@ -357,8 +359,8 @@ func TestManagerCloseIsIdempotentAndNotifiesOnce(t *testing.T) {
 	}
 }
 
-// Закрытие, инициированное хостом, не должно порождать встречное закрытие:
-// иначе мы отвечаем ему его же сообщением.
+// A host-initiated close must not spawn a return close: otherwise we would
+// answer the host with its own message.
 func TestManagerRemoteCloseDoesNotCallHost(t *testing.T) {
 	h := newFakeHost(6)
 	m := transport.NewManager(h)
@@ -373,8 +375,8 @@ func TestManagerRemoteCloseDoesNotCallHost(t *testing.T) {
 	}
 }
 
-// На сносе сессии ядро закрывает каналы синхронно ДО удаления объекта сессии,
-// поэтому обращаться к нему уже нельзя — только закрыться локально.
+// On session teardown the core closes channels synchronously BEFORE removing
+// the session object, so it can no longer be called — only close locally.
 func TestManagerCloseAllIsLocalOnly(t *testing.T) {
 	h := newFakeHost(1)
 	m := transport.NewManager(h)

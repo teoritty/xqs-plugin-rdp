@@ -20,12 +20,12 @@ import (
 	"xqs-plugin-rdp/internal/transport"
 )
 
-// fakeBus — другой конец канала. Он и есть то, ради чего FrameSender сделан
-// портом: настоящая шина для этих проверок не нужна.
+// fakeBus is the other end of the channel. It is the very reason FrameSender
+// was made a port: these checks need no real bus.
 type fakeBus struct {
 	mu     sync.Mutex
 	frames [][]byte
-	peer   *transport.Conn // куда доставлять отправленное, если сведены в пару
+	peer   *transport.Conn // where to deliver what was sent, if paired up
 	fail   error
 }
 
@@ -88,8 +88,9 @@ func TestConnReadReturnsDeliveredFrames(t *testing.T) {
 	}
 }
 
-// Короткий буфер не должен терять хвост фрейма: поток байтовый, и «остаток
-// выбросили» проявился бы как повреждённые данные далеко от места ошибки.
+// A short buffer must not drop the tail of a frame: the stream is byte
+// oriented, and "threw the remainder away" would surface as corrupted data far
+// from the point of the mistake.
 func TestConnReadKeepsRemainderOfFrame(t *testing.T) {
 	c := newTestConn(&fakeBus{}, 4, 64)
 	if err := c.Deliver([]byte("abcdef")); err != nil {
@@ -109,9 +110,9 @@ func TestConnReadKeepsRemainderOfFrame(t *testing.T) {
 	}
 }
 
-// Кредит подтверждается только когда фрейм ДОЧИТАН, а не когда он получен:
-// подтвердить раньше значит разрешить источнику прислать ещё, пока предыдущее
-// лежит непрочитанным.
+// Credit is acknowledged only when a frame is FULLY READ, not when it is
+// delivered: acknowledging earlier lets the source send more while the
+// previous one still sits unread.
 func TestConnAcknowledgesOnlyFullyReadFrames(t *testing.T) {
 	var granted int
 	var mu sync.Mutex
@@ -145,8 +146,8 @@ func TestConnAcknowledgesOnlyFullyReadFrames(t *testing.T) {
 	}
 }
 
-// Запись режется по потолку purpose. Превышение — не backpressure, а смерть
-// процесса, поэтому резать обязаны мы, а не надеяться на вызывающего.
+// Writes are cut to the purpose's ceiling. Exceeding it is not backpressure
+// but process death, so cutting is our job, not something to hope callers do.
 func TestConnWriteChunksToMaxFrame(t *testing.T) {
 	bus := &fakeBus{}
 	c := newTestConn(bus, 100, 4)
@@ -179,14 +180,14 @@ func TestConnWriteCopiesCallerBuffer(t *testing.T) {
 	if _, err := c.Write(buf); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
-	copy(buf, "XXXXXX") // вызывающий переиспользовал буфер
+	copy(buf, "XXXXXX") // the caller reused the buffer
 	if got := string(bus.sent()[0]); got != "secret" {
 		t.Fatalf("отправлено %q — буфер вызывающего не скопирован", got)
 	}
 }
 
-// Дедлайн чтения обязан будить заблокированного читателя и, по семантике
-// net.Conn, продолжать заваливать операции после истечения.
+// The read deadline must wake a blocked reader and, per net.Conn semantics,
+// keep failing operations after expiry.
 func TestConnReadDeadline(t *testing.T) {
 	c := newTestConn(&fakeBus{}, 4, 64)
 	if err := c.SetReadDeadline(time.Now().Add(30 * time.Millisecond)); err != nil {
@@ -200,12 +201,12 @@ func TestConnReadDeadline(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("Read висел %v — дедлайн не сработал", elapsed)
 	}
-	// Ошибка обязана распознаваться как таймаут через net.Error.
+	// The error must be recognizable as a timeout via net.Error.
 	var ne net.Error
 	if !errors.As(err, &ne) || !ne.Timeout() {
 		t.Fatalf("err %v не распознаётся как таймаут net.Error", err)
 	}
-	// И повторный вызов обязан падать так же, а не «отвиснуть».
+	// And a repeated call must fail the same way, not "un-stick".
 	if _, err := c.Read(make([]byte, 8)); !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("после истечения дедлайна Read вернул %v", err)
 	}
@@ -219,7 +220,7 @@ func TestConnDeadlineCanBeReset(t *testing.T) {
 	if _, err := c.Read(make([]byte, 4)); !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("истёкший дедлайн не сработал: %v", err)
 	}
-	// Снятие дедлайна возвращает соединение в рабочее состояние.
+	// Clearing the deadline returns the connection to working state.
 	if err := c.SetReadDeadline(time.Time{}); err != nil {
 		t.Fatalf("SetReadDeadline(zero): %v", err)
 	}
@@ -236,7 +237,7 @@ func TestConnDeadlineCanBeReset(t *testing.T) {
 	}
 }
 
-// Запись на исчерпанном кредите обязана падать по дедлайну, а не висеть вечно.
+// A write on exhausted credit must fail by deadline, not hang forever.
 func TestConnWriteDeadlineWhileWaitingForCredit(t *testing.T) {
 	c := newTestConn(&fakeBus{}, 0, 64)
 	if err := c.SetWriteDeadline(time.Now().Add(30 * time.Millisecond)); err != nil {
@@ -270,7 +271,7 @@ func TestConnCloseUnblocksReaderAndWriter(t *testing.T) {
 			t.Fatal("Close не разбудил заблокированную операцию")
 		}
 	}
-	// Close идемпотентен: ядро закрывает каналы само, и второй вызов — норма.
+	// Close is idempotent: the core closes channels itself, and a second call is normal.
 	if err := c.Close(); err != nil {
 		t.Fatalf("повторный Close: %v", err)
 	}
@@ -294,10 +295,10 @@ func TestConnWriteSurfacesBusFailure(t *testing.T) {
 	}
 }
 
-// Главная проверка всего пакета: поверх пары таких соединений должен
-// подниматься настоящий TLS. Ради этого Conn и реализует net.Conn целиком —
-// если рукопожатие пройдёт, значит и дедлайны, и адреса, и потоковая семантика
-// достаточны для crypto/tls, а не только для наших собственных тестов.
+// The headline check of the whole package: real TLS must come up over a pair
+// of such connections. That is why Conn implements net.Conn in full — if the
+// handshake passes, then deadlines, addresses and stream semantics are all
+// sufficient for crypto/tls, not just for our own tests.
 func TestTLSHandshakeOverPairedConns(t *testing.T) {
 	clientBus, serverBus := &fakeBus{}, &fakeBus{}
 	client := transport.NewConn(1, transport.Addr{Purpose: "tcp-relay", ChannelID: 1}, clientBus,
@@ -327,7 +328,7 @@ func TestTLSHandshakeOverPairedConns(t *testing.T) {
 		errCh <- err
 	}()
 
-	c := tls.Client(client, &tls.Config{InsecureSkipVerify: true}) //nolint:gosec // самоподписанный сертификат теста
+	c := tls.Client(client, &tls.Config{InsecureSkipVerify: true}) //nolint:gosec // self-signed test certificate
 	if err := c.Handshake(); err != nil {
 		t.Fatalf("TLS-рукопожатие поверх канала не прошло: %v", err)
 	}

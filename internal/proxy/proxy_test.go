@@ -44,8 +44,8 @@ func testCert(t *testing.T) (tls.Certificate, []byte) {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, der
 }
 
-// browserRequest собирает RDCleanPath-запрос такой же формы, какую шлёт
-// ironrdp-web с enableCredssp(false).
+// browserRequest builds an RDCleanPath request of the same shape that
+// ironrdp-web with enableCredssp(false) sends.
 func browserRequest(t *testing.T, destination string) []byte {
 	t.Helper()
 	cookie := []byte("Cookie: mstshash=xqs\r\n")
@@ -61,7 +61,7 @@ func browserRequest(t *testing.T, destination string) []byte {
 	return raw
 }
 
-// connectConfirm собирает ответ сервера с заданным выбранным протоколом.
+// connectConfirm builds a server response with the given selected protocol.
 func connectConfirm(selected uint32) []byte {
 	out := []byte{0x03, 0x00, 0x00, 0x13, 0x0E, 0xD0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x08, 0x00}
 	return binary.LittleEndian.AppendUint32(out, selected)
@@ -72,9 +72,9 @@ func negotiationFailure(code uint32) []byte {
 	return binary.LittleEndian.AppendUint32(out, code)
 }
 
-// fakeServer — RDP-сервер ровно настолько, насколько нужно тестам: X.224,
-// потом при желании TLS. Он же свидетель: запоминает, дошли ли до него
-// прикладные байты после TLS.
+// fakeServer is an RDP server exactly as much as the tests need: X.224, then
+// TLS if wanted. It is also the witness: it records whether application
+// bytes after TLS reached it.
 type fakeServer struct {
 	conn net.Conn
 
@@ -103,7 +103,8 @@ func (s *fakeServer) run(t *testing.T, confirm []byte, cert *tls.Certificate) {
 	if err := tlsConn.Handshake(); err != nil {
 		return
 	}
-	// После рукопожатия сервер молчит и только считает, что ему прислали.
+	// After the handshake the server stays silent and only counts what it
+	// is sent.
 	buf := make([]byte, 4096)
 	for {
 		n, err := tlsConn.Read(buf)
@@ -137,9 +138,9 @@ func (s *fakeServer) applicationBytes() int {
 }
 
 type harness struct {
-	browser   net.Conn // наш конец потока к странице
-	page      net.Conn // конец «страницы»
-	serverOur net.Conn // наш конец потока к серверу
+	browser   net.Conn // our end of the stream to the page
+	page      net.Conn // the "page" end
+	serverOur net.Conn // our end of the stream to the server
 	server    *fakeServer
 }
 
@@ -166,43 +167,46 @@ func (h *harness) writeRequest(t *testing.T, raw []byte) {
 	}()
 }
 
-// trustAll и denyAll — ответы ядра, а не политика плагина: решение переехало
-// в ядро, и здесь мы проверяем, что плагин с обоими ответами обращается верно.
+// trustAll and denyAll are core answers, not plugin policy: the decision
+// moved to the core, and here we check that the plugin handles both answers
+// correctly.
 func trustAll(context.Context, []byte) (bool, error) { return true, nil }
 func denyAll(context.Context, []byte) (bool, error)  { return false, nil }
 
-// Главная проверка пакета: пока ядро не подтвердило сервер, учётные данные
-// никуда не уходят. Подключение обязано оборваться ДО CredSSP, а не «на всякий
-// случай попробовать».
+// The package's main check: until the core confirms the server, credentials
+// do not go anywhere. The connection must break off BEFORE CredSSP, not
+// "try it just in case".
 func TestHandshakeRefusesUntrustedServerBeforeSendingCredentials(t *testing.T) {
 	cert, _ := testCert(t)
 	h := newHarness(t, connectConfirm(x224.ProtocolHybrid), &cert)
 	h.writeRequest(t, browserRequest(t, "10.0.0.9:3389"))
 
 	_, err := proxy.Handshake(context.Background(), h.browser, h.serverOur, proxy.Target{
-		Address:     "192.168.31.38:3389",
-		VerifyPeer:  denyAll, // ядро задало вопрос пользователю
+		Address:     "198.51.100.10:3389",
+		VerifyPeer:  denyAll, // the core asked the user
 		Credentials: credssp.Credentials{Username: "admin", Password: []byte("hunter2")},
 	})
 	if !errors.Is(err, proxy.ErrPeerNotTrusted) {
 		t.Fatalf("err = %v, ожидалась ErrPeerNotTrusted", err)
 	}
-	// И, что важнее формулировки ошибки: серверу не отправлено ни байта
-	// прикладных данных — то есть ни NTLM, ни тем более учётных данных.
+	// And, more important than the error wording: not a single byte of
+	// application data was sent to the server — no NTLM, let alone
+	// credentials.
 	if n := h.server.applicationBytes(); n != 0 {
 		t.Fatalf("серверу отправлено %d прикладных байт до проверки подлинности", n)
 	}
 }
 
-// Цель без проверки доверия — отказ, а не подключение без проверки. Забытая
-// проводка не должна молча превращаться в отсутствие защиты.
+// A target without a trust check is a refusal, not a connection without
+// verification. Forgotten wiring must not silently turn into missing
+// protection.
 func TestHandshakeRefusesTargetWithoutVerifier(t *testing.T) {
 	cert, _ := testCert(t)
 	h := newHarness(t, connectConfirm(x224.ProtocolHybrid), &cert)
 	h.writeRequest(t, browserRequest(t, "x"))
 
 	_, err := proxy.Handshake(context.Background(), h.browser, h.serverOur, proxy.Target{
-		Address:     "192.168.31.38:3389",
+		Address:     "198.51.100.10:3389",
 		Credentials: credssp.Credentials{Username: "admin", Password: []byte("hunter2")},
 	})
 	if !errors.Is(err, proxy.ErrNoPeerVerifier) {
@@ -213,8 +217,8 @@ func TestHandshakeRefusesTargetWithoutVerifier(t *testing.T) {
 	}
 }
 
-// Недоступное ядро — тоже отказ. Сбой связи с тем, кто принимает решение, не
-// повод принять решение самому.
+// An unreachable core is also a refusal. A communication failure with the
+// decision maker is no reason to make the decision ourselves.
 func TestHandshakeRefusesWhenTheCoreCannotAnswer(t *testing.T) {
 	cert, _ := testCert(t)
 	h := newHarness(t, connectConfirm(x224.ProtocolHybrid), &cert)
@@ -222,7 +226,7 @@ func TestHandshakeRefusesWhenTheCoreCannotAnswer(t *testing.T) {
 
 	boom := errors.New("шина недоступна")
 	_, err := proxy.Handshake(context.Background(), h.browser, h.serverOur, proxy.Target{
-		Address: "192.168.31.38:3389",
+		Address: "198.51.100.10:3389",
 		VerifyPeer: func(context.Context, []byte) (bool, error) {
 			return false, boom
 		},
@@ -239,9 +243,9 @@ func TestHandshakeRefusesWhenTheCoreCannotAnswer(t *testing.T) {
 	}
 }
 
-// Ядру уходит SubjectPublicKeyInfo сервера — ровно то, по чему оно считает
-// отпечаток. Прислать другие байты значило бы записать доверие не к тому, с кем
-// мы говорим, и потом никогда с ним не совпасть.
+// The core receives the server's SubjectPublicKeyInfo — exactly what it
+// computes the fingerprint from. Sending other bytes would record trust for
+// someone other than who we talk to, and later never match it.
 func TestHandshakeHandsTheCoreTheServersSPKI(t *testing.T) {
 	cert, _ := testCert(t)
 	h := newHarness(t, connectConfirm(x224.ProtocolHybrid), &cert)
@@ -249,7 +253,7 @@ func TestHandshakeHandsTheCoreTheServersSPKI(t *testing.T) {
 
 	var seen []byte
 	_, _ = proxy.Handshake(context.Background(), h.browser, h.serverOur, proxy.Target{
-		Address: "192.168.31.38:3389",
+		Address: "198.51.100.10:3389",
 		VerifyPeer: func(_ context.Context, material []byte) (bool, error) {
 			seen = append([]byte(nil), material...)
 			return false, nil
@@ -266,17 +270,18 @@ func TestHandshakeHandsTheCoreTheServersSPKI(t *testing.T) {
 	}
 }
 
-// Что бы ни просил браузер, серверу уходит HYBRID — и только он.
+// Whatever the browser asked for, the server gets HYBRID — and only HYBRID.
 func TestHandshakeAsksServerForHybridOnly(t *testing.T) {
 	cert, _ := testCert(t)
 	h := newHarness(t, connectConfirm(x224.ProtocolHybrid), &cert)
 	h.writeRequest(t, browserRequest(t, "x"))
 
-	// denyAll, а не trustAll: запрошенные протоколы уходят серверу ДО проверки
-	// доверия, а подтверждённый сервер увёл бы тест в CredSSP и заставил его
-	// ждать полный таймаут рукопожатия ради значения, известного раньше.
+	// denyAll, not trustAll: the requested protocols go to the server
+	// BEFORE the trust check, and a confirmed server would drag the test
+	// into CredSSP and make it wait out the full handshake timeout for a
+	// value known earlier.
 	_, _ = proxy.Handshake(context.Background(), h.browser, h.serverOur, proxy.Target{
-		Address:     "192.168.31.38:3389",
+		Address:     "198.51.100.10:3389",
 		VerifyPeer:  denyAll,
 		Credentials: credssp.Credentials{Username: "u", Password: []byte("p")},
 	})
@@ -287,13 +292,14 @@ func TestHandshakeAsksServerForHybridOnly(t *testing.T) {
 	}
 }
 
-// Сервер согласился на TLS без NLA — это downgrade. Пользователь просил NLA.
+// The server agreed to TLS without NLA — that is a downgrade. The user
+// asked for NLA.
 func TestHandshakeRefusesDowngradeToSSL(t *testing.T) {
 	h := newHarness(t, connectConfirm(x224.ProtocolSSL), nil)
 	h.writeRequest(t, browserRequest(t, "x"))
 
 	_, err := proxy.Handshake(context.Background(), h.browser, h.serverOur, proxy.Target{
-		Address:     "192.168.31.38:3389",
+		Address:     "198.51.100.10:3389",
 		VerifyPeer:  trustAll,
 		Credentials: credssp.Credentials{Username: "u", Password: []byte("p")},
 	})
@@ -305,14 +311,14 @@ func TestHandshakeRefusesDowngradeToSSL(t *testing.T) {
 	}
 }
 
-// NEG_FAILURE обязан доходить до вызывающего с кодом, а не превращаться в
-// «connection failed».
+// NEG_FAILURE must reach the caller with its code, not turn into
+// "connection failed".
 func TestHandshakeSurfacesNegotiationFailure(t *testing.T) {
 	h := newHarness(t, negotiationFailure(x224.FailureSSLCertNotOnServer), nil)
 	h.writeRequest(t, browserRequest(t, "x"))
 
 	_, err := proxy.Handshake(context.Background(), h.browser, h.serverOur, proxy.Target{
-		Address:     "192.168.31.38:3389",
+		Address:     "198.51.100.10:3389",
 		VerifyPeer:  trustAll,
 		Credentials: credssp.Credentials{Username: "u", Password: []byte("p")},
 	})
@@ -325,14 +331,14 @@ func TestHandshakeSurfacesNegotiationFailure(t *testing.T) {
 	}
 }
 
-// Мусор вместо RDCleanPath-запроса — недоверенный вход, и он не должен ни
-// падать паникой, ни зависать.
+// Garbage instead of an RDCleanPath request is untrusted input, and it must
+// neither panic nor hang.
 func TestHandshakeRejectsGarbageFromBrowser(t *testing.T) {
 	h := newHarness(t, connectConfirm(x224.ProtocolHybrid), nil)
 	h.writeRequest(t, []byte{0xFF, 0xFF, 0xFF, 0xFF})
 
 	_, err := proxy.Handshake(context.Background(), h.browser, h.serverOur, proxy.Target{
-		Address:     "192.168.31.38:3389",
+		Address:     "198.51.100.10:3389",
 		VerifyPeer:  trustAll,
 		Credentials: credssp.Credentials{Username: "u", Password: []byte("p")},
 	})
@@ -341,8 +347,9 @@ func TestHandshakeRejectsGarbageFromBrowser(t *testing.T) {
 	}
 }
 
-// ReportError — единственный способ сказать браузеру «не вышло». Без него
-// страница ждёт ответа, которого не будет, и пользователь видит пустой экран.
+// ReportError is the only way to tell the browser "it did not work". Without
+// it the page waits for a response that will not come, and the user sees a
+// blank screen.
 func TestReportErrorWritesParseableMessage(t *testing.T) {
 	page, ours := net.Pipe()
 	defer page.Close()

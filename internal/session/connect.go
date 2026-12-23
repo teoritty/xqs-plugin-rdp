@@ -1,9 +1,9 @@
-// Package session ведёт жизненный цикл одной embed-сессии: от session.connect
-// до сноса, включая обращение с секретом.
+// Package session drives the lifecycle of a single embed session: from
+// session.connect down to teardown, including how the secret is handled.
 //
-// Он не знает ни про CredSSP, ни про формат RDP-сообщений — это забота
-// internal/proxy. Здесь только порядок шагов и то, что происходит, когда
-// какой-то из них не удался.
+// It knows nothing about CredSSP or the RDP message format — that is
+// internal/proxy's concern. Only the order of steps lives here, and what
+// happens when one of them fails.
 package session
 
 import (
@@ -18,12 +18,12 @@ import (
 	"xqs-plugin-rdp/internal/proxy"
 )
 
-// defaultPort совпадает с contributions.connectionProtocols[].defaultPort.
-// Хост подставляет его сам, когда порт не задан, но полагаться на это без
-// проверки нельзя: port = 0 в дозвоне выглядел бы как «любой порт».
+// defaultPort matches contributions.connectionProtocols[].defaultPort.
+// The host substitutes it itself when no port is given, but it would be wrong
+// to rely on that unchecked: port = 0 in a dial would look like "any port".
 const defaultPort = 3389
 
-// connectParams — payload session.connect (docs/plugin-api.md).
+// connectParams — the session.connect payload (docs/plugin-api.md).
 type connectParams struct {
 	SessionID    string            `json:"sessionId"`
 	ConnectionID string            `json:"connectionId"`
@@ -34,7 +34,7 @@ type connectParams struct {
 	Fields       map[string]string `json:"fields"`
 }
 
-// request — разобранный и проверенный запрос на подключение.
+// request — a parsed and validated connection request.
 type request struct {
 	sessionID string
 	target    proxy.Target
@@ -42,11 +42,11 @@ type request struct {
 
 var errNoSessionID = errors.New("session: в session.connect нет sessionId")
 
-// parseConnect разбирает параметры и собирает цель подключения.
+// parseConnect parses the parameters and assembles the connection target.
 //
-// Пароль извлекается как []byte и здесь же перестаёт существовать в виде
-// строки настолько, насколько это возможно: строку из JSON занулить нельзя, и
-// это ограничение стоит назвать вслух, а не делать вид, что его нет.
+// The password is extracted as []byte and right here stops existing as a
+// string as far as that is possible: a string from JSON cannot be zeroed
+// out, and that limitation should be named out loud, not pretended away.
 func parseConnect(raw json.RawMessage) (request, error) {
 	var p connectParams
 	if err := json.Unmarshal(raw, &p); err != nil {
@@ -69,8 +69,8 @@ func parseConnect(raw json.RawMessage) (request, error) {
 
 	username := strings.TrimSpace(p.Fields["username"])
 	if username == "" {
-		// Хост кладёт логин подключения в отдельное поле; наше поле формы
-		// имеет приоритет, но пустым остаться не должно.
+		// The host puts the connection login in a separate field; our form
+		// field takes priority, but it must not be left empty.
 		username = strings.TrimSpace(p.Username)
 	}
 	if username == "" {
@@ -81,8 +81,9 @@ func parseConnect(raw json.RawMessage) (request, error) {
 		sessionID: p.SessionID,
 		target: proxy.Target{
 			Address: net.JoinHostPort(host, strconv.Itoa(port)),
-			// VerifyPeer подставляет жизненный цикл: там есть шина к ядру и
-			// идентификатор сессии, а здесь — только разбор параметров.
+			// VerifyPeer is filled in by the lifecycle: it has the bus to
+			// the core and the session ID, while this is parameter parsing
+			// only.
 			Credentials: credssp.Credentials{
 				Domain:   strings.TrimSpace(p.Fields["domain"]),
 				Username: username,
@@ -92,10 +93,10 @@ func parseConnect(raw json.RawMessage) (request, error) {
 	}, nil
 }
 
-// zeroCredentials зануляет пароль.
+// zeroCredentials zeros out the password.
 //
-// Вызывается на КАЖДОМ пути выхода, включая ошибочные: секрет, переживший
-// неудачное подключение, ничем не лучше секрета, пережившего удачное.
+// Called on EVERY exit path, including error paths: a secret that survives a
+// failed connection is no better than one that survives a successful one.
 func zeroCredentials(c *credssp.Credentials) {
 	for i := range c.Password {
 		c.Password[i] = 0

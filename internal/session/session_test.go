@@ -12,14 +12,15 @@ import (
 	"xqs-plugin-rdp/internal/transport"
 )
 
-// fakeHost записывает вызовы к хосту: по ним видно и порядок шагов, и то, что
-// пользователю в итоге сказали.
+// fakeHost records the calls to the host: from them one sees both the order
+// of steps and what the user was told in the end.
 type fakeHost struct {
 	mu     sync.Mutex
 	calls  []call
 	failOn map[string]error
-	// results — ответы хоста по методам. Нужны там, где ответ несёт решение:
-	// у trust.verifyPeer от него зависит, пойдёт ли дальше пароль.
+	// results — host answers per method. Needed where the answer carries a
+	// decision: for trust.verifyPeer it decides whether the password moves
+	// on.
 	results map[string]any
 }
 
@@ -44,8 +45,8 @@ func (h *fakeHost) Call(_ context.Context, method string, params, result any) er
 	if !hasRes || result == nil {
 		return nil
 	}
-	// Через JSON, а не присваиванием: так же, как это делает настоящая шина,
-	// и тег поля проверяется заодно.
+	// Through JSON, not assignment: the way a real bus does it, which also
+	// exercises the field tags.
 	raw, err := json.Marshal(res)
 	if err != nil {
 		return err
@@ -55,8 +56,8 @@ func (h *fakeHost) Call(_ context.Context, method string, params, result any) er
 
 func (h *fakeHost) Notify(string, any) error { return nil }
 
-// callsTo отбирает вызовы одного метода — вместе с параметрами, потому что у
-// доверия проверять надо именно их.
+// callsTo selects the calls of one method — with parameters included,
+// because for trust it is exactly those that must be checked.
 func (h *fakeHost) callsTo(method string) []call {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -79,7 +80,7 @@ func (h *fakeHost) methods() []string {
 	return out
 }
 
-// lastState возвращает последнее состояние, сообщённое пользователю.
+// lastState returns the last state reported to the user.
 func (h *fakeHost) lastState(t *testing.T) updateStateParams {
 	t.Helper()
 	h.mu.Lock()
@@ -114,9 +115,9 @@ func (c *fakeChannels) Open(_ context.Context, purpose transport.Purpose, _, hin
 	if err != nil {
 		return nil, err
 	}
-	// Реального канала тесты не требуют: до работы с ним ни один из них не
-	// доходит, а возвращать полуживой Conn значило бы проверять его, а не
-	// сессию.
+	// The tests do not need a real channel: none of them gets as far as
+	// working with one, and returning a half-alive Conn would mean testing
+	// the Conn rather than the session.
 	return nil, errors.New("канал недоступен в тесте")
 }
 
@@ -145,7 +146,7 @@ func validParams() map[string]any {
 	return map[string]any{
 		"sessionId": "s-1",
 		"protocol":  "rdp",
-		"host":      "192.168.31.38",
+		"host":      "198.51.100.10",
 		"port":      3389,
 		"fields": map[string]string{
 			"username": "admin",
@@ -155,8 +156,9 @@ func validParams() map[string]any {
 	}
 }
 
-// session.connect — синхронный RPC с таймаутом 5 секунд, а дозвон, TLS и три
-// сообщения NTLM его перекрывают. Ответ обязан вернуться немедленно.
+// session.connect is a synchronous RPC with a 5-second timeout, and the
+// dial, TLS and three NTLM messages overrun it. The reply must come back
+// immediately.
 func TestConnectAcceptsImmediately(t *testing.T) {
 	m := NewManager(newFakeHost(), &fakeChannels{})
 
@@ -198,8 +200,9 @@ func TestConnectRejectsBadParams(t *testing.T) {
 	}
 }
 
-// Порт 0 — законный случай: хост подставляет defaultPort из манифеста. В
-// дозвоне ноль выглядел бы как «любой порт», поэтому подставляем сами.
+// Port 0 is a legitimate case: the host substitutes defaultPort from the
+// manifest. In a dial zero would look like "any port", so we substitute it
+// ourselves.
 func TestConnectFillsDefaultPort(t *testing.T) {
 	params := validParams()
 	params["port"] = 0
@@ -211,13 +214,13 @@ func TestConnectFillsDefaultPort(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseConnect: %v", err)
 	}
-	if parsed.target.Address != "192.168.31.38:3389" {
+	if parsed.target.Address != "198.51.100.10:3389" {
 		t.Fatalf("Address = %q", parsed.target.Address)
 	}
 }
 
-// Адрес берётся из fields/host, а НЕ из того, что пришлёт браузер. Проверяется
-// здесь, потому что это граница доверия, а не деталь разбора.
+// The address comes from fields/host, NOT from whatever the browser sends.
+// It is checked here because this is a trust boundary, not a parsing detail.
 func TestConnectBuildsTargetFromHostFields(t *testing.T) {
 	raw, err := json.Marshal(validParams())
 	if err != nil {
@@ -230,12 +233,12 @@ func TestConnectBuildsTargetFromHostFields(t *testing.T) {
 	if parsed.sessionID != "s-1" {
 		t.Fatalf("sessionID = %q", parsed.sessionID)
 	}
-	if parsed.target.Address != "192.168.31.38:3389" {
+	if parsed.target.Address != "198.51.100.10:3389" {
 		t.Fatalf("Address = %q", parsed.target.Address)
 	}
-	// Разбор параметров доверие не назначает: его подключает жизненный цикл,
-	// у которого есть шина к ядру. Цель, собранная здесь, обязана быть
-	// непригодной к подключению до этого момента.
+	// Parameter parsing does not assign trust: the lifecycle, which has the
+	// bus to the core, wires that in. A target built here must be unfit for
+	// connecting until that moment.
 	if parsed.target.VerifyPeer != nil {
 		t.Fatal("разбор параметров назначил проверку доверия сам")
 	}
@@ -247,8 +250,8 @@ func TestConnectBuildsTargetFromHostFields(t *testing.T) {
 	}
 }
 
-// Пароль обязан зануляться на КАЖДОМ пути выхода. Секрет, переживший неудачное
-// подключение, ничем не лучше секрета, пережившего удачное.
+// The password must be zeroed out on EVERY exit path. A secret that survives
+// a failed connection is no better than one that survives a successful one.
 func TestPasswordIsZeroedOnEveryExit(t *testing.T) {
 	raw, err := json.Marshal(validParams())
 	if err != nil {
@@ -262,8 +265,8 @@ func TestPasswordIsZeroedOnEveryExit(t *testing.T) {
 	if len(pw) == 0 {
 		t.Fatal("пароль пуст — тест не проверил бы ничего")
 	}
-	// Держим ссылку на исходный массив, чтобы увидеть именно зануление, а не
-	// подмену среза на nil.
+	// Keep a reference to the original backing array to see actual zeroing,
+	// not the slice merely being replaced with nil.
 	backing := pw[:cap(pw)]
 
 	zeroCredentials(&parsed.target.Credentials)
@@ -278,8 +281,8 @@ func TestPasswordIsZeroedOnEveryExit(t *testing.T) {
 	}
 }
 
-// Ошибка на любом шаге обязана дойти до пользователя как состояние error:
-// иначе вкладка навсегда останется в connecting.
+// An error at any step must reach the user as the error state: otherwise the
+// tab would stay in connecting forever.
 func TestFailureReachesTheUser(t *testing.T) {
 	h := newFakeHost()
 	h.failOn["session.registerEmbed"] = errors.New("token minting failed")
@@ -302,8 +305,8 @@ func TestFailureReachesTheUser(t *testing.T) {
 	}
 }
 
-// registerEmbed обязателен и первичен: токен минтится там, и открывать каналы
-// до него бессмысленно.
+// registerEmbed is mandatory and first: the token is minted there, and
+// opening channels before it makes no sense.
 func TestRegisterEmbedHappensBeforeChannels(t *testing.T) {
 	h := newFakeHost()
 	ch := &fakeChannels{}
@@ -327,8 +330,8 @@ func TestRegisterEmbedHappensBeforeChannels(t *testing.T) {
 	}
 }
 
-// Снос идемпотентен: ядро закрывает каналы само, и прийти сюда дважды — норма,
-// а не повод для паники на закрытом канале.
+// Teardown is idempotent: the core closes the channels itself, and arriving
+// here twice is the norm, not a reason to panic on a closed channel.
 func TestTeardownIsIdempotent(t *testing.T) {
 	m := NewManager(newFakeHost(), &fakeChannels{})
 	if _, rpcErr := m.onConnect(connectRequest(t, validParams())); rpcErr != nil {
@@ -343,8 +346,8 @@ func TestTeardownIsIdempotent(t *testing.T) {
 	}
 }
 
-// Backpressure до готовности сессии не должен падать: хост вправе прислать его
-// когда угодно, в том числе когда связки ещё нет.
+// Backpressure before the session is ready must not crash: the host may send
+// it at any time, including when the coupling does not exist yet.
 func TestBackpressureBeforeReadyIsHarmless(t *testing.T) {
 	m := NewManager(newFakeHost(), &fakeChannels{})
 	if _, rpcErr := m.onBackpressure(ipc.Request{}); rpcErr != nil {
@@ -355,7 +358,8 @@ func TestBackpressureBeforeReadyIsHarmless(t *testing.T) {
 	}
 }
 
-// Уход фокуса НЕ рвёт сессию — прямое требование документации ядра.
+// Losing focus does NOT tear the session down — a direct requirement of the
+// core's documentation.
 func TestEmbedActivityDoesNotTearDown(t *testing.T) {
 	m := NewManager(newFakeHost(), &fakeChannels{})
 	if _, rpcErr := m.onConnect(connectRequest(t, validParams())); rpcErr != nil {
@@ -373,8 +377,8 @@ func TestEmbedActivityDoesNotTearDown(t *testing.T) {
 	m.teardown()
 }
 
-// Регистрация обработчиков — это контракт с ядром: пропущенный метод означает
-// -32601 на сообщение, которое хост считает обязательным.
+// Handler registration is a contract with the core: a missing method means
+// -32601 for a message the host considers mandatory.
 func TestRegisterCoversTheWholeSessionContract(t *testing.T) {
 	d := ipc.NewDispatcher(nil)
 	NewManager(newFakeHost(), &fakeChannels{}).Register(d)

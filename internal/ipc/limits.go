@@ -1,20 +1,22 @@
 package ipc
 
-// Потолки и виды фреймов канальной шины (docs/plugin-api.md, «Frame layer»).
+// Ceilings and frame kinds of the channel bus (docs/plugin-api.md, "Frame
+// layer").
 //
-// Превышение потолка — не backpressure и не повод для повтора: ядро закрывает
-// stdio и убивает процесс, а затем запускает crash-recovery. Поэтому все
-// проверки здесь односторонние и жёсткие.
+// Exceeding a ceiling is not backpressure and not a reason to retry: the core
+// closes stdio and kills the process, then starts crash-recovery. So every
+// check here is one-sided and strict.
 const (
-	// MaxJSONRPC — потолок управляющей плоскости, kind 0x01.
+	// MaxJSONRPC is the control-plane ceiling, kind 0x01.
 	MaxJSONRPC = 256 << 10
-	// MaxChannelData — общий потолок бинарного канала, kind 0x02.
+	// MaxChannelData is the general binary-channel ceiling, kind 0x02.
 	MaxChannelData = 1 << 20
-	// MaxEmbedStream — отдельный, более низкий потолок для purpose
-	// embed-stream. На уровне фрейма он не виден: kind один и тот же, а purpose
-	// знает только тот, кто открывал канал. Резать обязан он же.
+	// MaxEmbedStream is a separate, lower ceiling for the embed-stream
+	// purpose. It is invisible at the frame level: the kind is the same, and
+	// only whoever opened the channel knows the purpose. They must cut.
+	//
 	MaxEmbedStream = 64 << 10
-	// creditPayloadLen — кредитный фрейм фиксирован: [4B channelId][4B credit].
+	// creditPayloadLen: the credit frame is fixed: [4B channelId][4B credit].
 	creditPayloadLen = 8
 )
 
@@ -24,9 +26,9 @@ const (
 	KindCredit      byte = 0x03
 )
 
-// maxPayload возвращает потолок для kind. Второе значение — false для всего
-// незнакомого: 0x04–0x0F зарезервированы и запрещены в v1, а 0x00 и всё
-// остальное не определены вовсе.
+// maxPayload returns the ceiling for a kind. The second value is false for
+// anything unknown: 0x04-0x0F are reserved and forbidden in v1, while 0x00
+// and everything else are not defined at all.
 func maxPayload(kind byte) (int, bool) {
 	switch kind {
 	case KindJSONRPC:
@@ -40,6 +42,6 @@ func maxPayload(kind byte) (int, bool) {
 	}
 }
 
-// exactPayload сообщает, обязан ли kind иметь ровно maxPayload байт. Для
-// кредита длина фиксирована, и «меньше» так же неверно, как «больше».
+// exactPayload reports whether kind must have exactly maxPayload bytes. For
+// credit the length is fixed, and "less" is just as wrong as "more".
 func exactPayload(kind byte) bool { return kind == KindCredit }

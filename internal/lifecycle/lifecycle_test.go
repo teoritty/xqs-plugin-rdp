@@ -9,9 +9,9 @@ import (
 	"xqs-plugin-rdp/internal/lifecycle"
 )
 
-// call вызывает обработчик напрямую, без диспетчера: жизненный цикл — это
-// машина состояний, и тестировать её через транспорт значит тестировать две
-// вещи сразу.
+// call invokes the handler directly, without a dispatcher: the lifecycle is
+// a state machine, and testing it through the transport would mean testing
+// two things at once.
 func call(t *testing.T, m *lifecycle.Manager, method, params string) (any, *ipc.Error) {
 	t.Helper()
 	h := m.HandlerFor(method)
@@ -56,8 +56,8 @@ func TestNewManagerStartsInStateNew(t *testing.T) {
 	}
 }
 
-// Порядок задаёт ядро. Activate до initialize означает, что мы неверно поняли
-// контракт, и молча продолжить — худшее из возможного.
+// The core sets the order. Activate before initialize means we misread the
+// contract, and silently carrying on is the worst of the options.
 func TestActivateRequiresInitialize(t *testing.T) {
 	m := lifecycle.NewManager()
 	_, rpcErr := call(t, m, "activate", `{}`)
@@ -108,8 +108,8 @@ func TestShutdownClosesDone(t *testing.T) {
 	}
 }
 
-// Ядро может прислать shutdown повторно (например, на фоне собственного
-// таймаута). Повтор обязан быть no-op, а не паникой на закрытом канале.
+// The core may send shutdown again (for example, while its own timeout is
+// running). A repeat must be a no-op, not a panic on a closed channel.
 func TestShutdownIsIdempotent(t *testing.T) {
 	m := lifecycle.NewManager()
 	mustCall(t, m, "initialize", `{"pluginApi":"1.0.0"}`)
@@ -117,8 +117,8 @@ func TestShutdownIsIdempotent(t *testing.T) {
 	mustCall(t, m, "shutdown", `{}`)
 }
 
-// Shutdown без initialize — законный путь: ядро вправе свернуть процесс, так и
-// не дойдя до инициализации.
+// Shutdown without initialize is a legal path: the core may fold the process
+// away before it ever reaches initialization.
 func TestShutdownWithoutInitialize(t *testing.T) {
 	m := lifecycle.NewManager()
 	mustCall(t, m, "shutdown", `{}`)

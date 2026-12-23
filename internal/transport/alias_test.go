@@ -6,8 +6,8 @@ import (
 	"xqs-plugin-rdp/internal/transport"
 )
 
-// recordingSender запоминает сам срез, а не его содержимое: проверяется
-// владение памятью, а не байты.
+// recordingSender remembers the slice itself, not its contents: this checks
+// memory ownership, not bytes.
 type recordingSender struct {
 	frames [][]byte
 }
@@ -17,12 +17,13 @@ func (s *recordingSender) SendChannelFrame(_ uint32, payload []byte) error {
 	return nil
 }
 
-// Conn отдаёт отправителю срез вызывающего БЕЗ копии — это решение, а не
-// недосмотр, и оно держится на контракте FrameSender: фрейм уходит синхронно.
+// Conn hands the sender the caller's slice WITHOUT a copy — that is a
+// decision, not an oversight, and it rests on the FrameSender contract: the
+// frame goes out synchronously.
 //
-// Тест закрепляет обе половины. Если однажды копию вернут «на всякий случай»,
-// сюда придёт 32 КБ мусора на каждый кадр — ровно то, что вызывало просадку
-// при всплеске кадров.
+// The test pins both halves. If a copy is ever reinstated "just in case",
+// here comes 32 KB of garbage per frame — exactly what caused the stall
+// during a frame burst.
 func TestWritePassesTheCallersBufferWithoutCopying(t *testing.T) {
 	sender := &recordingSender{}
 	conn := transport.NewConn(1, transport.Addr{}, sender,
@@ -41,9 +42,9 @@ func TestWritePassesTheCallersBufferWithoutCopying(t *testing.T) {
 	}
 }
 
-// Большая запись режется по потолку фрейма, и каждый кусок — это окно
-// вызывающего, а не новая память. Превышение потолка ядро считает нарушением
-// протокола и убивает процесс, поэтому режем именно мы.
+// A large write is cut to the frame ceiling, and every chunk is the caller's
+// window, not new memory. The core counts exceeding the ceiling as a protocol
+// violation and kills the process, so cutting is precisely our job.
 func TestWriteSplitsAtTheFrameCeilingWithoutCopying(t *testing.T) {
 	sender := &recordingSender{}
 	const maxFrame = 1024

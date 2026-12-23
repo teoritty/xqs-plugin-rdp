@@ -36,8 +36,8 @@ func certDER(t *testing.T, cn string) []byte {
 	return der
 }
 
-// certWithKey выпускает сертификат на ЗАДАННОМ ключе — иначе перевыпуск не
-// отличить от смены сервера.
+// certWithKey issues a certificate on a GIVEN key — otherwise a reissue
+// cannot be told apart from a server change.
 func certWithKey(t *testing.T, key *ecdsa.PrivateKey, cn string, validFor time.Duration) []byte {
 	t.Helper()
 	tmpl := &x509.Certificate{
@@ -69,7 +69,7 @@ func TestFingerprintIsStableAndCanonical(t *testing.T) {
 	if !strings.HasPrefix(a, "SHA256:") {
 		t.Fatalf("отпечаток %q без префикса алгоритма — через год никто не вспомнит, чем он посчитан", a)
 	}
-	// 32 байта в base64 без паддинга — 43 символа.
+	// 32 bytes in unpadded base64 — 43 characters.
 	if got := len(a) - len("SHA256:"); got != 43 {
 		t.Fatalf("тело отпечатка %d символов, ожидалось 43", got)
 	}
@@ -98,13 +98,13 @@ func TestFingerprintRejectsGarbage(t *testing.T) {
 	}
 }
 
-// Главное свойство пакета после переезда решения в ядро: материал, который мы
-// присылаем, и отпечаток, который ядро по нему считает, обязаны сходиться.
+// The package's key property after the decision moved into the core: the
+// material we send and the fingerprint the core computes over it must agree.
 //
-// Ядро считает SHA-256 от присланных байтов и кодирует base64 без паддинга
-// (domain.PeerFingerprint). Если наша Fingerprint однажды начнёт считать от
-// другого материала, пользователь увидит в диалоге одно значение, а в журнале
-// плагина — другое, и сверить их будет нечем.
+// The core hashes the sent bytes with SHA-256 and encodes unpadded base64
+// (domain.PeerFingerprint). If our Fingerprint ever started hashing other
+// material, the user would see one value in the dialog and another in the
+// plugin log, with nothing left to cross-check.
 func TestFingerprintMatchesWhatTheCoreComputesOverPeerMaterial(t *testing.T) {
 	der := certDER(t, "host")
 	material, err := trust.PeerMaterial(der)
@@ -123,9 +123,9 @@ func TestFingerprintMatchesWhatTheCoreComputesOverPeerMaterial(t *testing.T) {
 	}
 }
 
-// Материал доверия — SubjectPublicKeyInfo, а НЕ содержимое BIT STRING. Это
-// разные значения, и путаница между ними уже однажды стоила живой отладки:
-// привязка CredSSP берёт второе, доверие — первое.
+// Trust material is the SubjectPublicKeyInfo, NOT the BIT STRING contents.
+// These are different values, and confusing them already cost one live
+// debugging session: CredSSP binding takes the latter, trust takes the former.
 func TestPeerMaterialIsTheWholeSPKINotTheBareKey(t *testing.T) {
 	der := certDER(t, "host")
 	material, err := trust.PeerMaterial(der)
@@ -139,15 +139,16 @@ func TestPeerMaterialIsTheWholeSPKINotTheBareKey(t *testing.T) {
 	if bytes.Equal(material, bare) {
 		t.Fatal("материал доверия совпал с материалом привязки — это разные значения")
 	}
-	// SPKI содержит ключ внутри себя вместе с идентификатором алгоритма.
+	// The SPKI contains the key inside it together with the algorithm identifier.
 	if !bytes.Contains(material, bare) {
 		t.Fatal("SPKI не содержит открытого ключа — это не SubjectPublicKeyInfo")
 	}
 }
 
-// Перевыпуск сертификата с тем же ключом обязан давать тот же материал.
-// Иначе продление срока выглядело бы как смена сервера, и пользователь
-// привык бы подтверждать «смену» не глядя — ровно то, от чего защита нужна.
+// Reissuing a certificate with the same key must yield the same material.
+// Otherwise a term extension would look like a server change, and the user
+// would grow used to confirming a "change" without looking — exactly what the
+// protection is needed for.
 func TestPeerMaterialSurvivesCertificateRenewalWithTheSameKey(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -172,8 +173,8 @@ func TestPeerMaterialSurvivesCertificateRenewalWithTheSameKey(t *testing.T) {
 	}
 }
 
-// Смена ключа обязана менять материал: иначе доверие к одному серверу
-// молча распространилось бы на другой.
+// Changing the key must change the material: otherwise trust in one server
+// would silently extend to another.
 func TestPeerMaterialDiffersWhenTheKeyDiffers(t *testing.T) {
 	a, err := trust.PeerMaterial(certDER(t, "one"))
 	if err != nil {
@@ -197,9 +198,9 @@ func TestPeerMaterialRejectsGarbage(t *testing.T) {
 	}
 }
 
-// SubjectPublicKey обязан отдавать содержимое BIT STRING, а не SPKI целиком:
-// именно к нему привязывается CredSSP, и подмена материала на «похожий»
-// проявится как обрыв TLS сервером без объяснений.
+// SubjectPublicKey must return the BIT STRING contents, not the whole SPKI:
+// that is what CredSSP binds to, and swapping in "similar" material shows up
+// as the server tearing down TLS without explanation.
 func TestSubjectPublicKeyIsBitStringContentsNotWholeSPKI(t *testing.T) {
 	der := certDER(t, "host")
 	cert, err := x509.ParseCertificate(der)
@@ -219,11 +220,11 @@ func TestSubjectPublicKeyIsBitStringContentsNotWholeSPKI(t *testing.T) {
 	if len(got) >= len(cert.RawSubjectPublicKeyInfo) {
 		t.Fatalf("ключ (%d) не короче SPKI (%d)", len(got), len(cert.RawSubjectPublicKeyInfo))
 	}
-	// Он обязан лежать внутри SPKI как подпоследовательность.
+	// It must sit inside the SPKI as a subsequence.
 	if !bytes.Contains(cert.RawSubjectPublicKeyInfo, got) {
 		t.Fatal("возвращённые байты не найдены внутри SubjectPublicKeyInfo")
 	}
-	// Для P-256 это несжатая точка: 0x04 и 64 байта координат.
+	// For P-256 this is an uncompressed point: 0x04 plus 64 coordinate bytes.
 	if got[0] != 0x04 || len(got) != 65 {
 		t.Fatalf("для P-256 ожидалась несжатая точка 65 байт, получено %d байт с префиксом %#x", len(got), got[0])
 	}

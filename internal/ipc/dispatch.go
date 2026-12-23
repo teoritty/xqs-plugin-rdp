@@ -9,20 +9,19 @@ import (
 	"sync"
 )
 
-// Handler обслуживает один метод управляющей плоскости. Возвращённая ошибка
-// становится объектом error в ответе; для нотификаций оба значения
-// отбрасываются.
+// Handler serves one control-plane method. The returned error becomes the
+// error object in the reply; for notifications both values are discarded.
 type Handler func(Request) (any, *Error)
 
-// ChannelSink получает всё, что пришло не на управляющую плоскость: данные
-// каналов и кредитные обновления.
+// ChannelSink receives everything that did not arrive on the control plane:
+// channel data and credit updates.
 type ChannelSink func(channelID uint32, kind byte, payload []byte)
 
-// Dispatcher разводит входящий поток шины на две плоскости и сериализует
-// исходящую запись.
+// Dispatcher splits the incoming bus stream into the two planes and
+// serializes outgoing writes.
 type Dispatcher struct {
-	// mu защищает запись: stdout один на всех, а фреймы обязаны выходить
-	// целиком, без перемешивания.
+	// mu protects writing: stdout is shared by everyone, and frames must go
+	// out whole, without interleaving.
 	mu       sync.Mutex
 	w        io.Writer
 	handlers map[string]Handler
@@ -34,18 +33,17 @@ func NewDispatcher(w io.Writer) *Dispatcher {
 	return &Dispatcher{w: w, handlers: make(map[string]Handler), caller: newCaller()}
 }
 
-// Handle регистрирует обработчик метода. Вызывается до Serve, из одной
-// горутины.
+// Handle registers a method handler. Called before Serve, from one goroutine.
 func (d *Dispatcher) Handle(method string, h Handler) { d.handlers[method] = h }
 
-// OnChannel регистрирует приёмник бинарных фреймов.
+// OnChannel registers the receiver for binary frames.
 func (d *Dispatcher) OnChannel(sink ChannelSink) { d.sink = sink }
 
-// Serve читает фреймы до конца потока.
+// Serve reads frames until the end of the stream.
 //
-// Возвращает nil на чистом конце потока — это штатное завершение, хост закрыл
-// stdio. Возвращает ErrProtocol на нарушении: продолжать после него нельзя,
-// ядро уже считает нас сломанными.
+// Returns nil at a clean end of stream — that is a normal shutdown, the host
+// closed stdio. Returns ErrProtocol on a violation: continuing after one is
+// impossible, the core already considers us broken.
 func (d *Dispatcher) Serve(r io.Reader) error {
 	for {
 		f, err := ReadFrame(r)
@@ -55,8 +53,8 @@ func (d *Dispatcher) Serve(r io.Reader) error {
 			}
 			return err
 		}
-		// Плоскость определяет channelId, а не kind: иначе фрейм с чужого
-		// канала мог бы вызвать наш метод.
+		// channelId decides the plane, not kind: otherwise a frame from
+		// someone else's channel could invoke our method.
 		if f.ChannelID == 0 && f.Kind == KindJSONRPC {
 			d.serveRPC(f.Payload)
 			continue
@@ -67,11 +65,11 @@ func (d *Dispatcher) Serve(r io.Reader) error {
 	}
 }
 
-// incoming — сообщение управляющей плоскости до того, как решено, что это.
+// incoming is a control-plane message before we have decided what it is.
 //
-// В JSON-RPC 2.0 запрос и ответ различаются наличием method, а не отдельным
-// признаком. Разбирать их в один тип и решать по нему — единственный способ не
-// принять ответ хоста за вызов к нам.
+// In JSON-RPC 2.0 a request and a response differ by the presence of method,
+// not by a separate marker. Parsing both into one type and deciding from it is
+// the only way not to mistake the host's reply for a call to us.
 type incoming struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -87,15 +85,15 @@ func (d *Dispatcher) serveRPC(payload []byte) {
 		d.write(NewError(nil, CodeParse, "malformed JSON-RPC"))
 		return
 	}
-	// Нет method — это ответ на наш вызов.
+	// No method — this is a reply to our call.
 	if msg.Method == "" {
 		if len(msg.ID) == 0 {
 			slog.Warn("ipc: сообщение без method и без id — отброшено")
 			return
 		}
 		if !d.caller.deliver(&msg) {
-			// Либо мы уже сдались по таймауту, либо сопоставляем неверно.
-			// Молча проглотить значило бы скрыть второе.
+			// Either we already gave up on a timeout or we match wrongly.
+			// Silently swallowing it would hide the second.
 			slog.Warn("ipc: ответ на неизвестный вызов", "id", string(msg.ID))
 		}
 		return
@@ -104,8 +102,8 @@ func (d *Dispatcher) serveRPC(payload []byte) {
 	req := Request{JSONRPC: msg.JSONRPC, ID: msg.ID, Method: msg.Method, Params: msg.Params}
 	h, ok := d.handlers[req.Method]
 	if !ok {
-		// Неизвестная нотификация — норма: хост шлёт то, что ему нужно, и
-		// молчание правильнее ошибки, на которую он не смотрит.
+		// An unknown notification is normal: the host sends what it needs,
+		// and silence is more correct than an error it never looks at.
 		if !req.IsNotification() {
 			d.write(NewError(req.ID, CodeMethodNotFound, "unknown method "+req.Method))
 		}
@@ -122,8 +120,8 @@ func (d *Dispatcher) serveRPC(payload []byte) {
 	d.write(NewResult(req.ID, result))
 }
 
-// call изолирует панику обработчика: процесс переживает её, ядро видит обычную
-// ошибку RPC вместо крэша и не запускает crash-recovery.
+// call isolates a handler panic: the process survives it, the core sees an
+// ordinary RPC error instead of a crash and does not start crash-recovery.
 func (d *Dispatcher) call(h Handler, req Request) (result any, rpcErr *Error) {
 	defer func() {
 		if rec := recover(); rec != nil {
@@ -147,7 +145,8 @@ func (d *Dispatcher) write(resp Response) {
 	}
 }
 
-// Notify отправляет хосту нотификацию. Ответа на неё не будет и не должно быть.
+// Notify sends a notification to the host. There will be no reply to it, and
+// there must not be one.
 func (d *Dispatcher) Notify(method string, params any) error {
 	raw, err := json.Marshal(params)
 	if err != nil {
@@ -162,11 +161,11 @@ func (d *Dispatcher) Notify(method string, params any) error {
 	return WriteFrame(d.w, Frame{Kind: KindJSONRPC, ChannelID: 0, Payload: body})
 }
 
-// Handles сообщает, зарегистрирован ли обработчик метода.
+// Handles reports whether a handler for the method is registered.
 //
-// Нужен тестам контракта: пропущенный метод сессии означает -32601 на
-// сообщение, которое хост считает обязательным, и заметить это в рантайме
-// дороже, чем проверить один раз.
+// Contract tests need it: a missing session method means -32601 on a message
+// the host considers mandatory, and catching that at runtime costs more than
+// checking it once.
 func (d *Dispatcher) Handles(method string) bool {
 	_, ok := d.handlers[method]
 	return ok

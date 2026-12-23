@@ -2,45 +2,48 @@ package proxy
 
 import "encoding/binary"
 
-// Правка одного поля в первом сообщении браузера после точки отсечения.
+// A patch of one field in the browser's first message after the cutoff point.
 //
-// Это единственное место, где плагин разбирает байты ПОСЛЕ рукопожатия, и
-// исключение здесь вынужденное, а не удобное. Две стороны требуют
-// несовместимого, и обе — обоснованно:
+// This is the only place where the plugin parses bytes AFTER the handshake,
+// and the exception here is forced, not convenient. The two sides demand
+// incompatible things, and both legitimately:
 //
-//   - Клиент (ironrdp-web с enableCredssp(false)) объявляет только SSL и
-//     отвергает ответ, называющий протокол, которого он не просил:
-//     «client advertised SSL, but server selected HYBRID» —
+//   - The client (ironrdp-web with enableCredssp(false)) advertises only SSL
+//     and rejects a response naming a protocol it did not request: "client
+//     advertised SSL, but server selected HYBRID" —
 //     ironrdp-connector/src/lib.rs:409.
-//   - Сервер по MS-RDPBCGR 3.3.5.3.1 обязан оборвать соединение, если
-//     clientCoreData.serverSelectedProtocol не совпадает с тем, что он выбрал
-//     в RDP Negotiation Response.
+//   - Per MS-RDPBCGR 3.3.5.3.1 the server must drop the connection if
+//     clientCoreData.serverSelectedProtocol does not match what it selected
+//     in the RDP Negotiation Response.
 //
-// Одним значением не угодить обоим. Поэтому браузеру говорится SSL, а здесь
-// сказанное ему исправляется на правду по дороге к серверу. Оба поведения
-// воспроизведены на стенде, а не выведены из документации.
+// No single value can please both. So the browser is told SSL, and here what
+// it was told is corrected to the truth on the way to the server. Both
+// behaviours were reproduced on the live test rig, not derived from the
+// documentation.
 
 const (
-	// csCoreType — TS_UD_CS_CORE, тип блока пользовательских данных GCC.
-	// В потоке лежит little-endian, то есть байтами 0x01 0xC0.
+	// csCoreType is TS_UD_CS_CORE, the GCC user data block type. In the
+	// stream it is little-endian, i.e. the bytes 0x01 0xC0.
 	csCoreTypeLo = 0x01
 	csCoreTypeHi = 0xC0
 
-	// csCoreSelectedOffset — смещение serverSelectedProtocol от начала блока
-	// (MS-RDPBCGR 2.2.1.3.2: заголовок 4 байта, дальше фиксированные поля).
+	// csCoreSelectedOffset is the offset of serverSelectedProtocol from the
+	// start of the block (MS-RDPBCGR 2.2.1.3.2: 4-byte header, then fixed
+	// fields).
 	csCoreSelectedOffset = 212
 
-	// Границы длины блока. Нижняя — поле должно поместиться целиком; верхняя
-	// отсекает случайное совпадение двух байт в чужих данных.
+	// Block length bounds. The lower one — the field must fit in full; the
+	// upper one rules out an accidental two-byte match in foreign data.
 	csCoreMinLen = csCoreSelectedOffset + 4
 	csCoreMaxLen = 512
 )
 
-// patchServerSelectedProtocol правит serverSelectedProtocol в CS_CORE.
+// patchServerSelectedProtocol patches serverSelectedProtocol in CS_CORE.
 //
-// Возвращает, нашёлся ли блок. Ненайденный блок — не ошибка: поле
-// необязательное, и старый клиент вправе его не прислать. Тогда и правит
-// нечего, а сервер такому клиенту ничего не предъявит.
+// Returns whether the block was found. A missing block is not an error: the
+// field is optional, and an old client is entitled not to send it. Then
+// there is nothing to patch either, and the server has nothing to fault such
+// a client with.
 func patchServerSelectedProtocol(pdu []byte, selected uint32) bool {
 	for i := 0; i+4 <= len(pdu); i++ {
 		if pdu[i] != csCoreTypeLo || pdu[i+1] != csCoreTypeHi {

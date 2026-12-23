@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 )
 
-// ErrCallFailed — хост ответил объектом error.
+// ErrCallFailed means the host answered with an error object.
 type ErrCallFailed struct {
 	Method string
 	Err    *Error
@@ -20,11 +20,11 @@ func (e *ErrCallFailed) Error() string {
 	return fmt.Sprintf("ipc: %s отклонён хостом: %s (код %d)", e.Method, e.Err.Message, e.Err.Code)
 }
 
-// caller хранит вызовы, ждущие ответа.
+// caller keeps the calls that are waiting for a reply.
 //
-// Живёт отдельным типом внутри диспетчера, потому что у него своя причина для
-// изменения: сопоставление ответов с запросами — задача, не связанная ни с
-// маршрутизацией входящих вызовов, ни с фреймингом.
+// It lives as its own type inside the dispatcher because it has its own
+// reason to change: matching replies to requests is unrelated to both routing
+// of incoming calls and framing.
 type caller struct {
 	nextID  atomic.Uint64
 	mu      sync.Mutex
@@ -50,9 +50,10 @@ func (c *caller) forget(id string) {
 	c.mu.Unlock()
 }
 
-// deliver отдаёт ответ ожидающему. Сообщает, нашёлся ли адресат: ответ на
-// неизвестный id означает, что мы либо уже сдались по таймауту, либо неверно
-// сопоставляем — и то и другое стоит увидеть в логе, а не проглотить.
+// deliver hands the reply to whoever is waiting. It reports whether the
+// addressee was found: a reply to an unknown id means we either already gave
+// up on a timeout or we match wrongly — both worth seeing in the log, not
+// swallowing.
 func (c *caller) deliver(msg *incoming) bool {
 	id := string(msg.ID)
 	c.mu.Lock()
@@ -68,13 +69,14 @@ func (c *caller) deliver(msg *incoming) bool {
 	return true
 }
 
-// Call выполняет синхронный вызов хоста.
+// Call performs a synchronous call to the host.
 //
-// Таймаут задаётся контекстом вызывающего, а не зашит здесь: у методов он
-// разный (channel.open — 10 с, остальные — 5 с), и зашитое значение пришлось бы
-// либо занижать, либо завышать для всех сразу.
+// The timeout is set by the caller's context rather than baked in here:
+// methods have different ones (channel.open — 10 s, the rest — 5 s), and a
+// baked-in value would have to be either too small or too large for everyone
+// at once.
 //
-// result может быть nil, если ответ не нужен.
+// result may be nil when no reply is needed.
 func (d *Dispatcher) Call(ctx context.Context, method string, params any, result any) error {
 	id, ch := d.caller.register()
 	defer d.caller.forget(id)
@@ -124,23 +126,24 @@ func (d *Dispatcher) Call(ctx context.Context, method string, params any, result
 	}
 }
 
-// SendChannelFrame отправляет данные бинарного канала.
+// SendChannelFrame sends binary channel data.
 //
-// Кредитом здесь не управляем: это делает transport.Conn, который знает своё
-// окно. Смешивать учёт кредита с записью означало бы держать одну и ту же
-// политику в двух местах.
+// Credit is not managed here: transport.Conn does that, since it knows its
+// own window. Mixing credit accounting with the write would mean keeping the
+// same policy in two places.
 func (d *Dispatcher) SendChannelFrame(channelID uint32, payload []byte) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return WriteFrame(d.w, Frame{Kind: KindChannelData, ChannelID: channelID, Payload: payload})
 }
 
-// SendCreditFrame отправляет кредитное обновление (kind=0x03).
+// SendCreditFrame sends a credit update (kind=0x03).
 //
-// Отдельный метод, а не флаг у SendChannelFrame: вид фрейма — это протокол, а
-// не параметр. Спутать их стоило одной сессии: кредит, ушедший как данные
-// канала, доезжает до другого конца как восемь байт мусора в начале потока —
-// браузер закрывает соединение, RDP-сервер обрывает его как нарушение.
+// A separate method, not a flag on SendChannelFrame: the frame kind is part
+// of the protocol, not a parameter. Confusing them costs one session: a
+// credit sent as channel data arrives at the other end as eight bytes of
+// garbage at the start of the stream — the browser closes the connection, the
+// RDP server drops it as a violation.
 func (d *Dispatcher) SendCreditFrame(channelID uint32, payload []byte) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()

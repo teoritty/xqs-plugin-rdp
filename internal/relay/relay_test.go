@@ -11,9 +11,9 @@ import (
 	"xqs-plugin-rdp/internal/relay"
 )
 
-// fakeWindow фиксирует не только текущее состояние, но и историю: связку важно
-// проверять по тому, КОГДА приложено давление, а не только по тому, приложено
-// ли оно в конце.
+// fakeWindow records not only the current state but also the history: the
+// coupling matters to test by WHEN pressure is applied, not just whether it
+// is applied at the end.
 type fakeWindow struct {
 	mu     sync.Mutex
 	holds  int
@@ -66,9 +66,9 @@ func TestCouplingHoldsUpstreamOnPause(t *testing.T) {
 	}
 }
 
-// Браузер может сообщать о заторе многократно. Каждое сообщение не должно
-// добавлять по удержанию: снять их все потом станет нечем, и труба к серверу
-// останется перекрытой навсегда.
+// The browser may report congestion many times. Each report must not add
+// another hold: there would be no way to lift them all afterwards, and the
+// pipe to the server would stay blocked forever.
 func TestCouplingIsIdempotent(t *testing.T) {
 	w := &fakeWindow{}
 	c := relay.NewCoupling(w)
@@ -86,8 +86,8 @@ func TestCouplingIsIdempotent(t *testing.T) {
 	}
 }
 
-// Лишний Resume не должен уводить удержание в минус: тогда следующий Pause не
-// сработал бы, и связка перестала бы работать молча.
+// An extra Resume must not drive the hold negative: then the next Pause
+// would not work, and the coupling would silently stop working.
 func TestCouplingExtraResumeIsHarmless(t *testing.T) {
 	w := &fakeWindow{}
 	c := relay.NewCoupling(w)
@@ -124,7 +124,7 @@ func TestPumpMovesBytesBothWays(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- relay.Pump(browserOur, serverOur) }()
 
-	// Браузер → сервер.
+	// Browser → server.
 	go func() { _, _ = browserFar.Write([]byte("to-server")) }()
 	got := make([]byte, len("to-server"))
 	if err := serverFar.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
@@ -137,7 +137,7 @@ func TestPumpMovesBytesBothWays(t *testing.T) {
 		t.Fatalf("сервер получил %q", got)
 	}
 
-	// Сервер → браузер.
+	// Server → browser.
 	go func() { _, _ = serverFar.Write([]byte("to-browser")) }()
 	got = make([]byte, len("to-browser"))
 	if err := browserFar.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
@@ -158,8 +158,8 @@ func TestPumpMovesBytesBothWays(t *testing.T) {
 	}
 }
 
-// Закрытие любой из сторон обязано завершать обе: половина живой сессии
-// бесполезна, а оставленная горутина пережила бы саму сессию.
+// Closing either side must finish both: half a live session is useless, and
+// a leftover goroutine would outlive the session itself.
 func TestPumpStopsWhenEitherSideCloses(t *testing.T) {
 	for _, closeServer := range []bool{false, true} {
 		t.Run(map[bool]string{false: "браузер", true: "сервер"}[closeServer], func(t *testing.T) {
@@ -184,7 +184,7 @@ func TestPumpStopsWhenEitherSideCloses(t *testing.T) {
 				t.Fatal("Pump не завершился")
 			}
 
-			// Обе стороны обязаны быть закрыты.
+			// Both sides must be closed.
 			if _, err := browserFar.Write([]byte("x")); err == nil {
 				t.Error("сторона браузера осталась открытой")
 			}

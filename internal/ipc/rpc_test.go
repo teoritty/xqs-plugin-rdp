@@ -30,8 +30,8 @@ func TestRequestWithIDIsNotNotification(t *testing.T) {
 	}
 }
 
-// id обязан сохраняться байт в байт: JSON-RPC разрешает и число, и строку, а
-// подмена типа ломает сопоставление ответа с запросом на стороне ядра.
+// id must be kept byte for byte: JSON-RPC allows both a number and a string,
+// and swapping the type breaks response-to-request matching on the core side.
 func TestResponsePreservesIDVerbatim(t *testing.T) {
 	for _, raw := range []string{`7`, `"abc-1"`, `0`, `"0"`} {
 		out, err := json.Marshal(ipc.NewResult(json.RawMessage(raw), map[string]bool{"accepted": true}))
@@ -85,8 +85,8 @@ func TestResultResponseHasNoErrorKey(t *testing.T) {
 	}
 }
 
-// Результат nil — законный ответ (например, у session.updateState). Он обязан
-// остаться ответом-успехом, а не превратиться в пустой объект без result.
+// A nil result is a legitimate reply (session.updateState, for example). It
+// must remain a success reply, not turn into an empty object without result.
 func TestNilResultStillProducesResultKey(t *testing.T) {
 	out, err := json.Marshal(ipc.NewResult(json.RawMessage(`1`), nil))
 	if err != nil {

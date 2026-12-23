@@ -8,17 +8,18 @@ import (
 	"xqs-plugin-rdp/internal/x224"
 )
 
-// Байты сняты с живого сервера (192.168.31.38) и с ironrdp-web, а не выведены
-// из спеки: спека допускает варианты, а эти два и есть то, между чем плагин
-// сидит.
+// These bytes were captured from a live Windows server and from ironrdp-web,
+// not derived from documentation: the protocol allows variants, and these two
+// are exactly what the plugin sits between.
 var (
-	// Ответ настоящего Windows-сервера на запрос SSL|HYBRID.
+	// A real Windows server's answer to an SSL|HYBRID request.
 	liveConfirmHybrid = []byte{
 		0x03, 0x00, 0x00, 0x13,
 		0x0e, 0xd0, 0x00, 0x00, 0x12, 0x34, 0x00,
 		0x02, 0x1f, 0x08, 0x00, 0x02, 0x00, 0x00, 0x00,
 	}
-	// Он же на запрос голого SSL: NEG_FAILURE 0x5 = HYBRID_REQUIRED_BY_SERVER.
+	// The same server's answer to a bare SSL request: NEG_FAILURE 0x5 =
+	// HYBRID_REQUIRED_BY_SERVER.
 	liveFailureHybridRequired = []byte{
 		0x03, 0x00, 0x00, 0x13,
 		0x0e, 0xd0, 0x00, 0x00, 0x12, 0x34, 0x00,
@@ -39,8 +40,8 @@ func TestParseConfirmReadsLiveServerResponse(t *testing.T) {
 	}
 }
 
-// NEG_FAILURE — не «ошибка разбора», а разобранный отказ сервера с кодом.
-// Пользователю нужен код, а не «connection failed».
+// NEG_FAILURE is not a "parse error" but a parsed refusal from the server
+// carrying a code. The user needs the code, not "connection failed".
 func TestParseConfirmSurfacesNegotiationFailure(t *testing.T) {
 	_, err := x224.ParseConnectConfirm(liveFailureHybridRequired)
 	if err == nil {
@@ -59,7 +60,7 @@ func TestParseConfirmSurfacesNegotiationFailure(t *testing.T) {
 }
 
 func TestParseRequestReadsBrowserRequest(t *testing.T) {
-	// Запрос ironrdp-web с enableCredssp(false): cookie + NEG_REQ с SSL.
+	// ironrdp-web's request with enableCredssp(false): cookie + NEG_REQ with SSL.
 	cookie := []byte("Cookie: mstshash=spike\r\n")
 	body := append([]byte{0xE0, 0x00, 0x00, 0x00, 0x00, 0x00}, cookie...)
 	body = append(body, 0x01, 0x00, 0x08, 0x00, 0x01, 0x00, 0x00, 0x00)
@@ -78,11 +79,11 @@ func TestParseRequestReadsBrowserRequest(t *testing.T) {
 	}
 }
 
-// Перезапись в сторону сервера: ровно HYBRID, без HYBRID_EX.
+// The rewrite towards the server: exactly HYBRID, no HYBRID_EX.
 //
-// Живой сервер выбирает HYBRID_EX, если его предложить, а HYBRID_EX добавляет
-// после CredSSP лишний Early User Authorization Result PDU — состояние, которое
-// нам нечем обслуживать и незачем заводить.
+// A live server picks HYBRID_EX when it is offered, and HYBRID_EX adds an
+// extra Early User Authorization Result PDU after CredSSP — a piece of state
+// we have no way to service and no reason to introduce.
 func TestRewriteRequestAsksForHybridOnly(t *testing.T) {
 	cookie := []byte("Cookie: mstshash=spike\r\n")
 	body := append([]byte{0xE0, 0x00, 0x00, 0x00, 0x00, 0x00}, cookie...)
@@ -109,8 +110,9 @@ func TestRewriteRequestAsksForHybridOnly(t *testing.T) {
 	}
 }
 
-// CR без NEG_REQ означает standard RDP security. Дописать туда NEG_REQ нельзя
-// молча: изменится длина, и это уже не «перезапись поля».
+// A CR without NEG_REQ means standard RDP security. Silently appending a
+// NEG_REQ is not allowed: the length would change, and that is no longer a
+// "field rewrite".
 func TestRewriteRequestRejectsRequestWithoutNegReq(t *testing.T) {
 	cr := []byte{0x03, 0x00, 0x00, 0x0B, 0x06, 0xE0, 0x00, 0x00, 0x00, 0x00, 0x00}
 	if _, err := x224.RewriteRequestForServer(cr); err == nil {
@@ -137,8 +139,8 @@ func TestParseConfirmRejectsMalformed(t *testing.T) {
 	}
 }
 
-// Сервер, ответивший без NEG_RSP, выбрал standard RDP security. Это downgrade:
-// пользователь просил NLA, и продолжать нельзя.
+// A server that answers without NEG_RSP has chosen standard RDP security.
+// That is a downgrade: the user asked for NLA, and we must not continue.
 func TestParseConfirmWithoutNegRspIsStandardSecurity(t *testing.T) {
 	cc, err := x224.ParseConnectConfirm([]byte{0x03, 0x00, 0x00, 0x0B, 0x06, 0xD0, 0x00, 0x00, 0x00, 0x00, 0x00})
 	if err != nil {
@@ -149,9 +151,9 @@ func TestParseConfirmWithoutNegRspIsStandardSecurity(t *testing.T) {
 	}
 }
 
-// Единственная функция, которой поручено решать, приемлем ли выбор сервера.
-// Она отдельная и с говорящим именем, чтобы downgrade нельзя было пропустить
-// по невнимательности в длинной цепочке if-ов.
+// The one function entrusted with deciding whether the server's choice is
+// acceptable. It is separate with a speaking name so the downgrade cannot be
+// missed by inattention in a long chain of ifs.
 func TestRequireHybrid(t *testing.T) {
 	cases := []struct {
 		selected uint32
@@ -173,9 +175,9 @@ func TestRequireHybrid(t *testing.T) {
 	}
 }
 
-// Каждый код отказа обязан иметь человеческий текст. Тип NegotiationFailure
-// существует ровно затем, чтобы пользователь увидел причину вместо
-// «connection failed», и молчаливый пропуск кода сводит его на нет.
+// Every failure code must have a human-readable text. The NegotiationFailure
+// type exists precisely so the user sees a cause instead of "connection
+// failed", and silently skipping a code defeats it.
 func TestEveryFailureCodeHasText(t *testing.T) {
 	codes := []uint32{
 		x224.FailureSSLRequiredByServer,
@@ -191,14 +193,14 @@ func TestEveryFailureCodeHasText(t *testing.T) {
 			t.Fatalf("код %#x не описан: %q", c, msg)
 		}
 	}
-	// А неизвестный код обязан честно называться неизвестным, а не молчать.
+	// And an unknown code must honestly call itself unknown, not stay silent.
 	if msg := (&x224.NegotiationFailure{Code: 0xFF}).Error(); !bytes.Contains([]byte(msg), []byte("неизвестная")) {
 		t.Fatalf("неизвестный код описан как %q", msg)
 	}
 }
 
-// RequireHybrid объясняет, что именно выбрал сервер: «не NLA» без подробностей
-// не даёт пользователю ничего.
+// RequireHybrid explains what exactly the server chose: "not NLA" without
+// details tells the user nothing.
 func TestRequireHybridNamesWhatServerChose(t *testing.T) {
 	cases := map[uint32]string{
 		x224.ProtocolRDP:      "standard RDP security",

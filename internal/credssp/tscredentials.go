@@ -21,24 +21,26 @@ type tsCredentialsDER struct {
 	Credentials []byte `asn1:"explicit,tag:1"`
 }
 
-// TSPasswordCreds (MS-CSSP 2.2.1.2.1). Строки внутри — UTF-16LE.
+// TSPasswordCreds (MS-CSSP 2.2.1.2.1). The strings inside are UTF-16LE.
 type tsPasswordCredsDER struct {
 	DomainName []byte `asn1:"explicit,tag:0"`
 	UserName   []byte `asn1:"explicit,tag:1"`
 	Password   []byte `asn1:"explicit,tag:2"`
 }
 
-// EncodeCredentials упаковывает учётные данные в TSCredentials.
+// EncodeCredentials packs the credentials into TSCredentials.
 //
-// Пароль принимается как []byte и НЕ копируется в string: строку в Go нельзя
-// занулить, и любая копия пароля в string пережила бы нас в куче до сборки
-// мусора. Промежуточное UTF-16-представление зануляется здесь же.
+// The password is taken as []byte and NOT copied into a string: a string
+// cannot be zeroed in Go, and any string copy of the password would outlive
+// us in the heap until garbage collection. The intermediate UTF-16
+// representation is zeroed right here.
 //
-// Вызывающий остаётся владельцем password и обязан занулить его сам: этот
-// пакет не знает, нужен ли пароль дальше.
+// The caller remains the owner of password and must zero it themselves: this
+// package does not know whether the password is needed further.
 func EncodeCredentials(domain, username string, password []byte) ([]byte, error) {
 	pwUTF16 := utf16LEFromBytes(password)
-	// Промежуточная копия пароля живёт ровно до конца функции.
+	// The intermediate copy of the password lives only until the end of the
+	// function.
 	defer clearBytes(pwUTF16)
 
 	inner, err := asn1.Marshal(tsPasswordCredsDER{
@@ -49,8 +51,9 @@ func EncodeCredentials(domain, username string, password []byte) ([]byte, error)
 	if err != nil {
 		return nil, fmt.Errorf("credssp: сборка TSPasswordCreds: %w", err)
 	}
-	// inner несёт пароль в открытом виде; он будет зашифрован вызывающим и
-	// должен быть занулён им же после этого. См. handshake.go.
+	// inner carries the password in the clear; it will be encrypted by the
+	// caller and must be zeroed by that same caller afterwards. See
+	// handshake.go.
 	out, err := asn1.Marshal(tsCredentialsDER{
 		CredType:    credTypePassword,
 		Credentials: inner,
@@ -63,18 +66,19 @@ func EncodeCredentials(domain, username string, password []byte) ([]byte, error)
 	return out, nil
 }
 
-// utf16LEFromString кодирует строку в UTF-16LE без BOM и без завершающего нуля —
-// именно так, как этого ждёт MS-CSSP.
+// utf16LEFromString encodes a string as UTF-16LE without a BOM and without a
+// trailing NUL — exactly as MS-CSSP expects.
 func utf16LEFromString(s string) []byte {
 	return encodeUTF16LE(utf16.Encode([]rune(s)))
 }
 
-// utf16LEFromBytes делает то же для пароля, не создавая его копии в string.
+// utf16LEFromBytes does the same for a password without creating a string
+// copy of it.
 //
-// Декодирование идёт прямо по байтам через utf8.DecodeRune. Соблазнительное
-// `[]rune(string(b))` короче, но материализует пароль в неизменяемой строке,
-// которую невозможно занулить: она пролежит в куче до сборки мусора, то есть
-// ровно столько, сколько мы не контролируем.
+// Decoding runs straight over the bytes via utf8.DecodeRune. The tempting
+// `[]rune(string(b))` is shorter but materializes the password in an
+// immutable string that cannot be zeroed: it would sit in the heap until
+// garbage collection, i.e. exactly as long as we do not control.
 func utf16LEFromBytes(b []byte) []byte {
 	runes := make([]rune, 0, len(b))
 	for i := 0; i < len(b); {
@@ -84,7 +88,8 @@ func utf16LEFromBytes(b []byte) []byte {
 	}
 	u := utf16.Encode(runes)
 	out := encodeUTF16LE(u)
-	// Промежуточные представления пароля живут не дольше вызова.
+	// The intermediate representations of the password live no longer than
+	// the call.
 	for i := range runes {
 		runes[i] = 0
 	}
@@ -102,8 +107,8 @@ func encodeUTF16LE(u []uint16) []byte {
 	return out
 }
 
-// clearBytes зануляет срез. Отдельная функция, чтобы намерение читалось в
-// вызове и чтобы её нельзя было «оптимизировать» удалением при чтении кода.
+// clearBytes zeroes a slice. A separate function so the intent reads at the
+// call site and it cannot be "optimized away" while reading the code.
 func clearBytes(b []byte) {
 	for i := range b {
 		b[i] = 0

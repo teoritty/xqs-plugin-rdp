@@ -1,7 +1,7 @@
-// Command xqs-rdp — RDP-плагин xQuakShell.
+// Command xqs-rdp — the xQuakShell RDP plugin.
 //
-// Это композиционный корень: он только связывает пакеты и не содержит логики.
-// Всё, что умеет думать, живёт в internal/.
+// This is the composition root: it only wires packages together and contains
+// no logic. Everything that can think lives in internal/.
 package main
 
 import (
@@ -16,8 +16,8 @@ import (
 )
 
 func main() {
-	// stdout занят канальной шиной — любой байт мимо фрейма ломает протокол и
-	// стоит нам процесса. Логи идут только в stderr.
+	// stdout is taken by the channel bus — any byte outside a frame breaks
+	// the protocol and costs us the process. Logs go only to stderr.
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})))
 
 	if code := run(); code != 0 {
@@ -28,9 +28,10 @@ func main() {
 func run() int {
 	dispatcher := ipc.NewDispatcher(os.Stdout)
 
-	// Транспорт зовёт хост и шлёт байты; сессия зовёт хост и открывает каналы.
-	// Оба принимают интерфейсы, и здесь — единственное место, где становится
-	// видно, что за ними стоит один и тот же диспетчер.
+	// The transport calls the host and sends bytes; the session calls the
+	// host and opens channels. Both take interfaces, and this is the only
+	// place where it becomes visible that one and the same dispatcher stands
+	// behind them.
 	channels := transport.NewManager(dispatcher)
 	dispatcher.OnChannel(channels.OnFrame)
 
@@ -45,8 +46,9 @@ func run() int {
 
 	select {
 	case <-manager.Done():
-		// Штатное завершение по shutdown от ядра. Каналы закрываем сами:
-		// ядро уже не ждёт от нас сообщений, но горутины релея ждут закрытия.
+		// Normal termination after shutdown from the core. We close the
+		// channels ourselves: the core no longer expects messages from us,
+		// but the relay goroutines are waiting for the close.
 		slog.Info("xqs-rdp: shutdown requested, exiting")
 		channels.CloseAll()
 		return 0
@@ -56,9 +58,10 @@ func run() int {
 	}
 }
 
-// exitCodeFor различает два конца потока, которые легко перепутать: ядро
-// закрыло stdio (это конец работы) и мы нарушили протокол (это дефект, и он
-// обязан быть виден в коде выхода, а не утонуть в логе).
+// exitCodeFor tells apart two ends of the stream that are easy to confuse:
+// the core closed stdio (that is the end of work) and we violated the
+// protocol (that is a defect, and it must be visible in the exit code, not
+// drown in the log).
 func exitCodeFor(err error) int {
 	switch {
 	case err == nil:
@@ -73,6 +76,6 @@ func exitCodeFor(err error) int {
 	}
 }
 
-// declaredPluginAPI — версия Plugin API, о которой сообщает код. Тест сверяет её
-// с requires.pluginApi в манифесте.
+// declaredPluginAPI — the Plugin API version the code reports. A test checks
+// it against requires.pluginApi in the manifest.
 func declaredPluginAPI() string { return lifecycle.APIVersion() }

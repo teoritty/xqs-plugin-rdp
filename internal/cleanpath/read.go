@@ -6,18 +6,18 @@ import (
 	"io"
 )
 
-// MaxMessage — потолок одного RDCleanPath PDU.
+// MaxMessage is the ceiling for a single RDCleanPath PDU.
 //
-// Его пишет страница в iframe — недоверенная сторона. Без потолка она заказала
-// бы нам аллокацию любого размера одним полем длины.
+// It is written by the iframe page — an untrusted side. Without a ceiling it
+// could order an allocation of any size from us with one length field.
 const MaxMessage = 64 << 10
 
-// ReadMessage читает ровно один DER SEQUENCE.
+// ReadMessage reads exactly one DER SEQUENCE.
 //
-// Границу сообщения даёт сам DER, а не транспорт. Полагаться на то, что
-// сообщение придёт одним фреймом, нельзя: WebSocket вправе его разрезать, а
-// сразу за RDCleanPath-запросом по тому же потоку идут байты RDP — прочитать
-// лишнее значит потерять их начало.
+// The message boundary comes from DER itself, not from the transport. We
+// cannot rely on the message arriving as one frame: the WebSocket is free to
+// split it, and right after the RDCleanPath request in the same stream come
+// the RDP bytes — reading one too many loses their start.
 func ReadMessage(r io.Reader) ([]byte, error) {
 	var head [2]byte
 	if _, err := io.ReadFull(r, head[:]); err != nil {

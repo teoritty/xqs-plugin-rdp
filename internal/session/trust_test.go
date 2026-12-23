@@ -9,9 +9,9 @@ import (
 	"xqs-plugin-rdp/internal/proxy"
 )
 
-// Ядру уходит ровно то, что оно ждёт: идентификатор сессии, адрес и материал
-// в base64. Ошибка в любом из трёх означает либо отказ ядра, либо доверие,
-// записанное не к тому узлу.
+// The core receives exactly what it expects: the session ID, the address and
+// the material in base64. A mistake in any of the three means either a core
+// refusal or trust recorded against the wrong node.
 func TestVerifyPeerSendsWhatTheCoreExpects(t *testing.T) {
 	host := newFakeHost()
 	host.results["trust.verifyPeer"] = map[string]bool{"trusted": true}
@@ -49,8 +49,9 @@ func TestVerifyPeerSendsWhatTheCoreExpects(t *testing.T) {
 	}
 }
 
-// Ответ «не доверяем» — это не ошибка вызова. Ядро в этот момент уже задало
-// вопрос пользователю, и превращать его в сбой значило бы затереть вопрос.
+// A "not trusted" answer is not a call error. At that moment the core has
+// already put the question to the user, and turning it into a failure would
+// overwrite the question.
 func TestVerifyPeerReportsRefusalWithoutError(t *testing.T) {
 	host := newFakeHost()
 	host.results["trust.verifyPeer"] = map[string]bool{"trusted": false}
@@ -65,7 +66,8 @@ func TestVerifyPeerReportsRefusalWithoutError(t *testing.T) {
 	}
 }
 
-// Сбой шины — не «доверяем». Отсутствие ответа не повод ответить самому.
+// A bus failure is not "trusted". The absence of an answer is no reason to
+// answer on our own.
 func TestVerifyPeerRefusesWhenTheCallFails(t *testing.T) {
 	host := newFakeHost()
 	boom := errors.New("шина недоступна")
@@ -81,8 +83,8 @@ func TestVerifyPeerRefusesWhenTheCallFails(t *testing.T) {
 	}
 }
 
-// Ядро ответило без поля trusted — читаем это как «не доверяем», а не как
-// доверие по умолчанию.
+// The core answered without a trusted field — we read that as "not
+// trusted", not as trust by default.
 func TestVerifyPeerTreatsAnEmptyAnswerAsRefusal(t *testing.T) {
 	host := newFakeHost()
 	host.results["trust.verifyPeer"] = map[string]any{}
@@ -97,17 +99,18 @@ func TestVerifyPeerTreatsAnEmptyAnswerAsRefusal(t *testing.T) {
 	}
 }
 
-// САМОЕ ВАЖНОЕ свойство переноса доверия в ядро: отказ не превращается в
-// ошибку сессии.
+// THE MOST IMPORTANT property of moving trust into the core: a refusal does
+// not turn into a session error.
 //
-// К моменту отказа ядро уже показало пользователю вопрос и перевело сессию в
-// ожидание решения. Пришедший следом session.updateState("error") затёр бы это
-// состояние, и вопрос исчез бы с экрана раньше, чем на него ответили, —
-// подключиться стало бы невозможно вообще.
+// By the moment of refusal the core has already shown the user the question
+// and moved the session into awaiting-decision state. A session.updateState
+// ("error") arriving right after would overwrite that state, and the
+// question would leave the screen before it was answered — connecting would
+// become impossible altogether.
 //
-// Ошибка вносится через открытие канала: это единственный шов, через который
-// тест дотягивается до run. Происхождение ошибки здесь роли не играет —
-// проверяется реакция run на неё.
+// The error is injected through channel opening: it is the only seam
+// through which the test reaches run. The origin of the error does not
+// matter here — what is checked is how run reacts to it.
 func TestRunDoesNotReportFailureWhenTheCoreIsAwaitingADecision(t *testing.T) {
 	host := newFakeHost()
 	channels := &fakeChannels{err: proxy.ErrPeerNotTrusted}
@@ -126,8 +129,8 @@ func TestRunDoesNotReportFailureWhenTheCoreIsAwaitingADecision(t *testing.T) {
 	}
 }
 
-// А любая другая неудача обязана дойти до пользователя как раньше: молчаливый
-// отказ оставил бы вкладку в connecting навсегда.
+// But any other failure must reach the user just as before: a silent
+// refusal would leave the tab in connecting forever.
 func TestRunStillReportsOrdinaryFailures(t *testing.T) {
 	host := newFakeHost()
 	m := NewManager(host, &fakeChannels{err: errors.New("канал не открылся")})

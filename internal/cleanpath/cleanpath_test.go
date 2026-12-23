@@ -9,9 +9,9 @@ import (
 	"xqs-plugin-rdp/internal/cleanpath"
 )
 
-// Настоящий запрос от ironrdp-web 0.7.0, снятый со стенда фазы 0a. Это лучший
-// из возможных векторов: он описывает не то, что мы прочитали в спеке, а то,
-// что реально приходит.
+// A real ironrdp-web 0.7.0 request captured off the wire. This is the best
+// vector there is: it describes not what the documentation promises but what
+// actually arrives.
 const liveRequestHex = "3050a00402020d3ea2100c0e3132372e302e302e313a33333839a3070c057370696b65" +
 	"a62d042b0300002b26e00000000000436f6f6b69653a206d737473686173683d7370696b650d0a010008000100" +
 	"0000"
@@ -48,7 +48,7 @@ func TestResponseRoundTrip(t *testing.T) {
 	x224 := []byte{0x03, 0x00, 0x00, 0x13, 0x0E, 0xD0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x08, 0x00, 0x01, 0x00, 0x00, 0x00}
 	chain := [][]byte{{0x30, 0x03, 0x02, 0x01, 0x07}, {0x30, 0x03, 0x02, 0x01, 0x08}}
 
-	out, err := cleanpath.BuildResponse(x224, chain, "192.168.31.38")
+	out, err := cleanpath.BuildResponse(x224, chain, "198.51.100.10")
 	if err != nil {
 		t.Fatalf("BuildResponse: %v", err)
 	}
@@ -72,13 +72,13 @@ func TestResponseRoundTrip(t *testing.T) {
 	if len(got.CertChain) != 2 {
 		t.Fatalf("цепочка из %d сертификатов, ожидалось 2", len(got.CertChain))
 	}
-	if got.ServerAddr != "192.168.31.38" {
+	if got.ServerAddr != "198.51.100.10" {
 		t.Fatalf("ServerAddr = %q", got.ServerAddr)
 	}
 }
 
-// Версия обязана быть 3390. Клиент её сверяет, и по несовпадению закроет
-// соединение с RDCleanPath-ошибкой вместо внятной диагностики.
+// The version must be 3390. The client checks it and, on a mismatch, closes
+// the connection with a RDCleanPath error instead of any useful diagnostics.
 func TestResponseCarriesVersion3390(t *testing.T) {
 	if cleanpath.Version != 3390 {
 		t.Fatalf("Version = %d", cleanpath.Version)
@@ -117,11 +117,11 @@ func TestParseRequestRejectsGarbage(t *testing.T) {
 	}
 }
 
-// Версия запроса, отличная от нашей, — отказ. Продолжить значило бы разбирать
-// структуру по схеме, о которой мы не договаривались.
+// A request version other than ours is a refusal. Continuing would mean
+// parsing a structure against a schema we never agreed on.
 func TestParseRequestRejectsForeignVersion(t *testing.T) {
 	raw := liveRequest(t)
-	// Версия лежит как INTEGER 0x0D3E внутри explicit [0] в самом начале.
+	// The version sits as INTEGER 0x0D3E inside the explicit [0] at the very start.
 	i := bytes.Index(raw, []byte{0x02, 0x02, 0x0D, 0x3E})
 	if i < 0 {
 		t.Fatal("версия не найдена в векторе")
@@ -133,9 +133,9 @@ func TestParseRequestRejectsForeignVersion(t *testing.T) {
 	}
 }
 
-// Запрос без x224_connection_pdu — это VMConnect-режим, которого мы не
-// поддерживаем. Отказ обязан быть распознаваемым, чтобы вызывающий мог
-// объяснить пользователю, что именно не поддержано.
+// A request without x224_connection_pdu is the VMConnect mode we do not
+// support. The refusal must be recognizable so the caller can tell the user
+// exactly what is unsupported.
 func TestParseRequestRejectsMissingX224(t *testing.T) {
 	raw, err := cleanpath.BuildRequestForTest(nil, "h:3389", "tok")
 	if err != nil {
@@ -147,7 +147,7 @@ func TestParseRequestRejectsMissingX224(t *testing.T) {
 	}
 }
 
-// Ошибка клиенту — единственный способ сказать браузеру, почему не вышло.
+// An error PDU is the only way to tell the browser why it failed.
 func TestBuildErrorResponse(t *testing.T) {
 	out, err := cleanpath.BuildError(cleanpath.ErrCodeGeneral)
 	if err != nil {

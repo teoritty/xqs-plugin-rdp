@@ -13,9 +13,10 @@
     overflow: hidden;
   }
   /*
-   * Компонент сам держит канвас и сам решает, как его показать. Растягивать
-   * его в CSS нельзя: именно так картинка сервера и оказывалась натянутой на
-   * панель. Здесь задаётся только место, которое он занимает.
+   * The component holds the canvas itself and decides on its own how to
+   * show it. It must not be stretched in CSS: that is exactly how the
+   * server's picture ended up pulled over the panel. All that is set here
+   * is the space it occupies.
    */
   #session, #session > iron-remote-desktop {
     display: block;
@@ -38,11 +39,11 @@
 </head>
 <body>
   <!--
-    Сам <iron-remote-desktop> создаётся в boot.js, а не стоит здесь.
-    Причина в порядке выполнения: статические импорты выполняются раньше тела
-    модуля, поэтому элемент из разметки успевает подняться и разослать своё
-    событие ready до того, как страница на него подпишется. Проверено —
-    подписка не срабатывала вовсе.
+    The <iron-remote-desktop> element itself is created in boot.js, not
+    placed here. The reason is execution order: static imports run before
+    the module body, so an element from the markup manages to come up and
+    broadcast its ready event before the page has subscribed to it.
+    Verified — the subscription never fired at all.
   -->
   <div id="session"></div>
   <div id="status">Connecting…</div>

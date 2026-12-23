@@ -8,9 +8,9 @@ import (
 	"sync"
 )
 
-// Purpose — закрытый перечень назначений канала, который валидирует хост.
-// Объявлять их строками по месту вызова значило бы получать отказ capability
-// из-за опечатки, причём в рантайме.
+// Purpose is the closed enumeration of channel purposes that the host
+// validates. Declaring them as bare strings at the call site would mean
+// getting a capability refusal from a typo, and at runtime.
 type Purpose string
 
 const (
@@ -18,11 +18,12 @@ const (
 	PurposeTCPRelay    Purpose = "tcp-relay"
 )
 
-// Параметры окон и потолки фреймов по назначению (docs/plugin-api.md).
+// Window sizes and frame ceilings per purpose (the core's plugin API docs).
 //
-// Они разные не случайно: embed-stream рассчитан на фреймбуфер — окно шире, а
-// фрейм вдвое-шестнадцатеро меньше, потому что кредит считается в фреймах, и
-// восемь фреймов по мегабайту припарковали бы в памяти хоста 8 МБ на канал.
+// They differ deliberately: embed-stream is sized for a frame buffer, so its
+// window is wider while its frame is two-to-sixteen times smaller — credit is
+// counted in frames, and eight frames of a megabyte each would park 8 MB in
+// the host's memory per channel.
 const (
 	creditEmbedStream   = 8
 	creditTCPRelay      = 4
@@ -41,24 +42,25 @@ func purposeLimits(p Purpose) (credit, maxFrame int, ok bool) {
 	}
 }
 
-// Host — то, что transport требует от шины.
+// Host is what transport requires from the bus.
 //
-// Интерфейс, а не *ipc.Dispatcher: он держит transport независимым от IPC и
-// позволяет проверять открытие каналов на фейке. Заодно это тот шов, на
-// котором видно, что transport умеет ровно две вещи — звать хост и слать байты.
+// An interface, not *ipc.Dispatcher: it keeps transport independent of IPC
+// and lets channel opening be checked against a fake. It is also the seam
+// where it becomes visible that transport does exactly two things — call the
+// host and ship bytes.
 type Host interface {
 	Call(ctx context.Context, method string, params, result any) error
-	// SendChannelFrame отправляет данные канала (kind=0x02).
+	// SendChannelFrame sends channel data (kind=0x02).
 	SendChannelFrame(channelID uint32, payload []byte) error
-	// SendCreditFrame отправляет кредитное обновление (kind=0x03).
+	// SendCreditFrame sends a credit update (kind=0x03).
 	//
-	// Метод отдельный намеренно: перепутать вид фрейма — значит отправить
-	// кредит как данные, и другой конец получит восемь байт мусора в начале
-	// потока вместо управляющего сообщения.
+	// A separate method on purpose: confusing the frame kinds means sending
+	// credit as data, and the other end gets eight bytes of garbage at the
+	// head of its stream instead of a control message.
 	SendCreditFrame(channelID uint32, payload []byte) error
 }
 
-// Manager открывает каналы и разводит по ним входящие фреймы.
+// Manager opens channels and routes inbound frames to them.
 type Manager struct {
 	host Host
 
@@ -85,11 +87,11 @@ type openResult struct {
 	ChannelID uint32 `json:"channelId"`
 }
 
-// Open открывает канал и отдаёт готовое к работе соединение.
+// Open opens a channel and returns a connection ready for use.
 //
-// Контекст задаёт таймаут: у channel.open он 10 с, а не стандартные 5 — хост за
-// это время дозванивается до цели. Ставить его здесь нельзя, потому что
-// вызывающий вправе иметь свой, более короткий срок.
+// The context sets the timeout: channel.open gets 10 s, not the standard 5 —
+// the host is dialing the target during that time. It must not be set here,
+// because the caller is entitled to its own, shorter deadline.
 func (m *Manager) Open(ctx context.Context, purpose Purpose, sessionID, hint string) (*Conn, error) {
 	credit, maxFrame, ok := purposeLimits(purpose)
 	if !ok {
@@ -119,9 +121,9 @@ func (m *Manager) Open(ctx context.Context, purpose Purpose, sessionID, hint str
 	return conn, nil
 }
 
-// OnFrame принимает всё, что пришло не на управляющую плоскость.
+// OnFrame receives everything that arrived off the control plane.
 //
-// Подключается к ipc.Dispatcher.OnChannel в композиционном корне.
+// Hooked up to ipc.Dispatcher.OnChannel in the composition root.
 func (m *Manager) OnFrame(channelID uint32, kind byte, payload []byte) {
 	switch kind {
 	case kindChannelData:
@@ -129,9 +131,9 @@ func (m *Manager) OnFrame(channelID uint32, kind byte, payload []byte) {
 	case kindCredit:
 		m.applyCredit(channelID, payload)
 	default:
-		// Неизвестный kind — нарушение, но реагирует на него ядро: оно уже
-		// закрыло бы stdio, если бы фрейм был неверным. Нам остаётся не
-		// притворяться, что мы его поняли.
+		// An unknown kind is a violation, but the core is the one reacting to
+		// it: it would already have closed stdio if the frame were malformed.
+		// All that is left for us is not to pretend we understood it.
 		slog.Warn("transport: фрейм неизвестного вида", "channelId", channelID, "kind", kind)
 	}
 }
@@ -141,8 +143,8 @@ func (m *Manager) deliver(channelID uint32, payload []byte) {
 	conn := m.conns[channelID]
 	m.mu.RUnlock()
 	if conn == nil {
-		// Канал уже закрыт: после channel.close обе стороны роняют его фреймы
-		// как no-op, а не как ошибку.
+		// The channel is already closed: after channel.close both sides drop
+		// its frames as no-ops, not as errors.
 		return
 	}
 	if err := conn.Deliver(payload); err != nil {
@@ -150,7 +152,7 @@ func (m *Manager) deliver(channelID uint32, payload []byte) {
 	}
 }
 
-// applyCredit разбирает кредитное обновление: [4B channelId][4B credit].
+// applyCredit parses a credit update: [4B channelId][4B credit].
 func (m *Manager) applyCredit(channelID uint32, payload []byte) {
 	if len(payload) != 8 {
 		slog.Warn("transport: кредитный фрейм неверной длины", "channelId", channelID, "len", len(payload))
@@ -158,8 +160,9 @@ func (m *Manager) applyCredit(channelID uint32, payload []byte) {
 	}
 	inner := binary.BigEndian.Uint32(payload[0:4])
 	credit := binary.BigEndian.Uint32(payload[4:8])
-	// Идентификатор есть и в заголовке, и в теле. Расхождение означает, что мы
-	// неверно поняли формат, — и молча выбрать один из двух хуже, чем сказать.
+	// The id appears both in the header and in the body. A mismatch means we
+	// misunderstood the format — and silently picking one of the two is worse
+	// than saying so.
 	if inner != channelID {
 		slog.Warn("transport: кредит адресован другому каналу",
 			"headerChannelId", channelID, "payloadChannelId", inner)
@@ -175,7 +178,7 @@ func (m *Manager) applyCredit(channelID uint32, payload []byte) {
 	win.Grant(int(credit))
 }
 
-// grant отправляет кредитное обновление хосту.
+// grant sends a credit update to the host.
 func (m *Manager) grant(channelID uint32, n int) {
 	payload := make([]byte, 8)
 	binary.BigEndian.PutUint32(payload[0:4], channelID)
@@ -191,10 +194,10 @@ type closeParams struct {
 	Message   string `json:"message,omitempty"`
 }
 
-// Close закрывает канал и уведомляет хост.
+// Close closes a channel and notifies the host.
 //
-// Идемпотентен: ядро закрывает каналы само при сносе сессии, и второй вызов —
-// обычное дело, а не ошибка.
+// Idempotent: the core closes channels itself when tearing a session down,
+// and a second call is normal, not an error.
 func (m *Manager) Close(ctx context.Context, channelID uint32, reason string) error {
 	m.mu.Lock()
 	conn := m.conns[channelID]
@@ -209,11 +212,11 @@ func (m *Manager) Close(ctx context.Context, channelID uint32, reason string) er
 	return m.host.Call(ctx, "channel.close", closeParams{ChannelID: channelID, Reason: reason}, nil)
 }
 
-// OnRemoteClose обрабатывает channel.close, пришедший от хоста.
+// OnRemoteClose handles a channel.close that arrived from the host.
 //
-// Отдельно от Close: здесь уведомлять хост не нужно — он и есть инициатор, — а
-// перепутать эти два пути значило бы отправить ему закрытие в ответ на его же
-// закрытие.
+// Separate from Close: there is no need to notify the host here — it is the
+// initiator — and mixing the two paths up would mean sending the host a close
+// in response to its own close.
 func (m *Manager) OnRemoteClose(channelID uint32) {
 	m.mu.Lock()
 	conn := m.conns[channelID]
@@ -226,10 +229,11 @@ func (m *Manager) OnRemoteClose(channelID uint32) {
 	}
 }
 
-// CloseAll закрывает всё локально, без обращений к хосту.
+// CloseAll closes everything locally, without calling the host.
 //
-// Нужен на сносе сессии: ядро закрывает каналы синхронно ДО удаления объекта
-// сессии, и рассчитывать, что мы успеем ещё что-то ему сказать, нельзя.
+// Needed on session teardown: the core closes channels synchronously BEFORE
+// removing the session object, and we cannot count on having time to tell it
+// anything else.
 func (m *Manager) CloseAll() {
 	m.mu.Lock()
 	conns := make([]*Conn, 0, len(m.conns))
@@ -245,9 +249,9 @@ func (m *Manager) CloseAll() {
 	}
 }
 
-// Виды фреймов дублируются здесь как константы пакета, чтобы transport не
-// импортировал ipc ради двух байтов: зависимость ради констант перевесила бы
-// то, что она стоит.
+// Frame kinds are duplicated here as package constants so transport does not
+// import ipc for two bytes: a dependency just for constants would cost more
+// than it buys.
 const (
 	kindChannelData byte = 0x02
 	kindCredit      byte = 0x03

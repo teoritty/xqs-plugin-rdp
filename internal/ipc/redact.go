@@ -2,16 +2,16 @@ package ipc
 
 import "strings"
 
-// redacted — маска постоянной длины. Именно постоянной: длина пароля сама по
-// себе сужает перебор, поэтому «***(7)» было бы хуже, чем ничего.
+// redacted is a fixed-length mask. Fixed on purpose: the password length by
+// itself narrows a brute-force search, so "***(7)" would be worse than nothing.
 const redacted = "***"
 
-// secretKeys — ключи, значения которых не попадают в логи ни при каких
-// обстоятельствах.
+// secretKeys are keys whose values never reach the logs under any
+// circumstances.
 //
-// Ядро режет чувствительные ключи в log.write самостоятельно, но это последний
-// рубеж, а не первый: полагаться на чужую санитизацию значит зависеть от того,
-// совпадает ли её список с нашим.
+// The core cuts sensitive keys in log.write on its own, but this is the last
+// line of defense, not the first: relying on someone else's sanitization means
+// depending on whether their list matches ours.
 var secretKeys = map[string]bool{
 	"password":    true,
 	"secret":      true,
@@ -21,11 +21,12 @@ var secretKeys = map[string]bool{
 	"pubkeyauth":  true,
 }
 
-// Redact возвращает копию карты с замаскированными секретами, не трогая вход.
+// Redact returns a copy of the map with the secrets masked, leaving the input
+// untouched.
 //
-// Обход рекурсивный, потому что интересные секреты лежат не на верхнем уровне:
-// в session.connect пароль приходит внутри fields, и плоский обход прошёл бы
-// ровно мимо него.
+// The walk is recursive because the interesting secrets are not at the top
+// level: in session.connect the password arrives inside fields, and a flat
+// walk would pass right by it.
 func Redact(params map[string]any) map[string]any {
 	if params == nil {
 		return nil

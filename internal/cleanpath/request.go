@@ -7,41 +7,42 @@ import (
 )
 
 var (
-	// ErrTrailing — после SEQUENCE остались байты.
+	// ErrTrailing — bytes remain after the SEQUENCE.
 	ErrTrailing = errors.New("cleanpath: мусор после SEQUENCE")
-	// ErrNoX224 — в запросе нет x224_connection_pdu. Так выглядит режим
-	// VMConnect (Hyper-V), которого мы не поддерживаем.
+	// ErrNoX224 — the request has no x224_connection_pdu. This is what the
+	// VMConnect (Hyper-V) mode looks like, and we do not support it.
 	ErrNoX224 = errors.New("cleanpath: в запросе нет x224_connection_pdu (режим VMConnect не поддерживается)")
-	// ErrVersion — версия PDU не наша.
+	// ErrVersion — the PDU version is not ours.
 	ErrVersion = errors.New("cleanpath: неподдерживаемая версия PDU")
 )
 
-// Request — разобранный запрос браузера.
+// Request is the parsed browser request.
 type Request struct {
-	// X224 — Connection Request, который браузер просит передать серверу.
+	// X224 — the Connection Request the browser asks to be relayed to the
+	// server.
 	X224 []byte
 
-	// Destination и ProxyAuth разбираются, но им НЕЛЬЗЯ ДОВЕРЯТЬ.
+	// Destination and ProxyAuth are parsed but MUST NOT be trusted.
 	//
-	// Их пишет страница в iframe — недоверенная граница. Адрес подключения
-	// берётся из session.connect.fields, где его задал пользователь через
-	// хост; поле отсюда годится только на то, чтобы сверить с ним и разорвать
-	// сессию при расхождении. Авторизацию уже сделал токен ядра, поэтому
-	// ProxyAuth не используется вовсе.
+	// They are written by the iframe page — an untrusted boundary. The
+	// connection address comes from session.connect.fields, where the user set
+	// it through the host; this field is only good for cross-checking against
+	// that and tearing the session down on mismatch. Authorization was already
+	// done by the core's token, so ProxyAuth is not used at all.
 	//
-	// В эталонной реализации Devolutions адрес приходит именно отсюда — им это
-	// подходит, потому что их прокси обслуживает произвольных клиентов. Нам
-	// нет: скомпрометированный iframe заставил бы плагин дозвониться куда
-	// угодно в локальной сети под нашим allowArbitraryOutbound.
+	// In Devolutions' reference implementation the address does come from
+	// here — that suits them because their proxy serves arbitrary clients. It
+	// does not suit us: a compromised iframe would make the plugin dial
+	// anything on the local network under our allowArbitraryOutbound.
 	Destination string
 	ProxyAuth   string
 }
 
-// ParseRequest разбирает запрос браузера.
+// ParseRequest parses the browser's request.
 //
-// Хвост после SEQUENCE — ошибка: дальше по этому же потоку пойдут байты RDP, и
-// снисходительность здесь означала бы рассинхрон, который проявится далеко от
-// места, где возник.
+// A tail after the SEQUENCE is an error: RDP bytes follow in this same
+// stream, and leniency here would mean a desynchronization that surfaces far
+// from where it started.
 func ParseRequest(b []byte) (Request, error) {
 	var p requestPDU
 	rest, err := asn1.Unmarshal(b, &p)
@@ -64,8 +65,8 @@ func ParseRequest(b []byte) (Request, error) {
 	}, nil
 }
 
-// BuildRequestForTest собирает запрос той же формы, что шлёт браузер.
-// Существует только ради тестов: без него round-trip проверить нечем.
+// BuildRequestForTest builds a request of the same shape the browser sends.
+// It exists only for tests: without it there is nothing to round-trip against.
 func BuildRequestForTest(x224 []byte, destination, proxyAuth string) ([]byte, error) {
 	return asn1.Marshal(requestPDU{
 		Version:     Version,

@@ -44,9 +44,9 @@ func TestTSRequestRoundTrip(t *testing.T) {
 	}
 }
 
-// negoToken обязан лежать внутри вложенного SEQUENCE OF, а не прямо в [1].
-// Это ровно то место, где реализации расходятся, и расхождение выглядит как
-// «сервер молча закрыл соединение».
+// negoToken must sit inside a nested SEQUENCE OF, not directly in [1]. This
+// is exactly the point where implementations diverge, and a divergence looks
+// like "the server silently closed the connection".
 func TestNegoTokenIsWrappedInSequenceOf(t *testing.T) {
 	raw, err := credssp.TSRequest{Version: 6, NegoToken: []byte{0xAA, 0xBB}}.Marshal()
 	if err != nil {
@@ -84,7 +84,7 @@ func TestUnmarshalRejectsGarbage(t *testing.T) {
 	}
 }
 
-// Версия ниже 5 — сервер без исправления CVE-2018-0886.
+// A version below 5 — a server without the CVE-2018-0886 fix.
 func TestServerVersionBelowFiveIsRefused(t *testing.T) {
 	for _, v := range []int{0, 2, 3, 4} {
 		err := credssp.CheckServerVersion(v)
@@ -102,10 +102,10 @@ func TestServerVersionBelowFiveIsRefused(t *testing.T) {
 	}
 }
 
-// Магические строки и порядок конкатенации проверяются против независимо
-// посчитанного значения. Это единственная часть привязки, которую можно
-// проверить без сервера, и ошибка в ней не проявилась бы как поломка — она
-// проявилась бы как «сервер не принимает пароль».
+// The magic strings and the concatenation order are checked against an
+// independently computed value. This is the only part of the binding that can
+// be verified without a server, and a bug in it would not show up as a
+// breakage — it would show up as "the server rejects the password".
 func TestBindingHashesMatchIndependentComputation(t *testing.T) {
 	nonce := bytes.Repeat([]byte{0x42}, credssp.NonceLen)
 	pubKey := []byte{0x30, 0x59, 0x30, 0x13}
@@ -120,15 +120,15 @@ func TestBindingHashesMatchIndependentComputation(t *testing.T) {
 		t.Fatalf("ServerClientHash\n got % x\nwant % x", got, wantServer)
 	}
 
-	// Направления обязаны различаться: если бы они совпадали, перехватчик мог
-	// бы вернуть клиенту его же значение.
+	// The directions must differ: if they matched, an interceptor could return
+	// the client its own value.
 	if bytes.Equal(wantClient[:], wantServer[:]) {
 		t.Fatal("хеши направлений совпали")
 	}
 }
 
-// Завершающий нулевой байт входит в хешируемые данные. Без него сойдётся всё,
-// кроме результата, — и отладить это будет нечем.
+// The trailing NUL byte is part of the hashed data. Without it everything
+// matches except the result — and there would be nothing to debug with.
 func TestBindingMagicIncludesTrailingNUL(t *testing.T) {
 	nonce := bytes.Repeat([]byte{1}, credssp.NonceLen)
 	pubKey := []byte{2, 3}
@@ -145,7 +145,7 @@ func TestVerifyServerHash(t *testing.T) {
 	if err := credssp.VerifyServerHash(good, nonce, pubKey); err != nil {
 		t.Fatalf("верный хеш отвергнут: %v", err)
 	}
-	// Подсунутый клиентский хеш не должен подойти.
+	// A swapped-in client hash must not pass.
 	if err := credssp.VerifyServerHash(credssp.ClientServerHash(nonce, pubKey), nonce, pubKey); !errors.Is(err, credssp.ErrPubKeyMismatch) {
 		t.Fatalf("клиентский хеш принят за серверный: %v", err)
 	}
@@ -176,8 +176,8 @@ func TestNonceIsRandomAndCorrectLength(t *testing.T) {
 	}
 }
 
-// TSCredentials: структура и UTF-16LE. Это то, что сервер разбирает после
-// расшифровки, и ошибка кодировки выглядит как неверный пароль.
+// TSCredentials: structure and UTF-16LE. This is what the server parses after
+// decryption, and an encoding error looks like a wrong password.
 func TestEncodeCredentialsStructureAndEncoding(t *testing.T) {
 	out, err := credssp.EncodeCredentials("CORP", "admin", []byte("pa$$"))
 	if err != nil {
@@ -217,9 +217,9 @@ func TestEncodeCredentialsStructureAndEncoding(t *testing.T) {
 	}
 }
 
-// Кириллица и не-BMP символы в пароле обязаны кодироваться корректно: пароль
-// с суррогатной парой, закодированный неверно, даёт «неверный пароль» без
-// единого намёка на причину.
+// Cyrillic and non-BMP characters in the password must encode correctly: a
+// password with a surrogate pair, encoded wrongly, gives "wrong password"
+// without a single hint at the cause.
 func TestEncodeCredentialsHandlesNonASCII(t *testing.T) {
 	out, err := credssp.EncodeCredentials("", "пользователь", []byte("па😀роль"))
 	if err != nil {
@@ -240,11 +240,11 @@ func TestEncodeCredentialsHandlesNonASCII(t *testing.T) {
 	if _, err := asn1.Unmarshal(outer.Credentials, &inner); err != nil {
 		t.Fatalf("TSPasswordCreds не разбирается: %v", err)
 	}
-	// "па😀роль": п а <суррогатная пара> р о л ь = 6 BMP + 2 = 8 кодовых единиц.
+	// "па😀роль": п а <surrogate pair> р о л ь = 6 BMP + 2 = 8 code units.
 	if len(inner.Password) != 8*2 {
 		t.Fatalf("пароль %d байт, ожидалось 16 (8 кодовых единиц UTF-16)", len(inner.Password))
 	}
-	// Суррогатная пара для U+1F600.
+	// The surrogate pair for U+1F600.
 	if !bytes.Contains(inner.Password, []byte{0x3D, 0xD8, 0x00, 0xDE}) {
 		t.Fatalf("суррогатная пара закодирована неверно: % x", inner.Password)
 	}
@@ -253,8 +253,8 @@ func TestEncodeCredentialsHandlesNonASCII(t *testing.T) {
 	}
 }
 
-// EncodeCredentials не должен изменять переданный пароль: владелец зануляет его
-// сам, и порча буфера сломала бы это молча.
+// EncodeCredentials must not mutate the password it is given: the owner zeroes
+// it themselves, and corrupting the buffer would break that silently.
 func TestEncodeCredentialsDoesNotMutatePassword(t *testing.T) {
 	pw := []byte("secret")
 	orig := append([]byte(nil), pw...)

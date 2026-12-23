@@ -1,9 +1,10 @@
-// Package trust решает единственный вопрос: тот ли это сервер.
+// Package trust answers the one question: is this the right server.
 //
-// Вопрос не косметический. Привязка к открытому ключу в CredSSP защищает
-// разговор с тем, с кем мы фактически говорим. Если не проверять, кто это,
-// привязка честно защитит разговор с атакующим, и вся конструкция NLA станет
-// украшением. Поэтому пакет отказывает по умолчанию.
+// The question is not cosmetic. CredSSP's public-key binding protects the
+// conversation with whoever we are actually talking to. If we do not check
+// who that is, the binding honestly protects a conversation with an attacker,
+// and the whole NLA construction becomes decoration. Hence this package
+// defaults to refusal.
 package trust
 
 import (
@@ -16,19 +17,20 @@ import (
 	"fmt"
 )
 
-// fingerprintPrefix называет алгоритм прямо в значении.
+// fingerprintPrefix names the algorithm right in the value.
 //
-// Голый base64 через год невозможно интерпретировать: неизвестно, чего это
-// хеш и чем посчитан. Префикс делает значение самоописывающим и оставляет путь
-// к смене алгоритма без молчаливой поломки старых пинов.
+// Bare base64 is impossible to interpret a year later: nobody knows what it
+// is a hash of or what computed it. The prefix makes the value self-describing
+// and keeps a path to switching algorithms without silently breaking old pins.
 const fingerprintPrefix = "SHA256:"
 
-// Fingerprint считает отпечаток по SubjectPublicKeyInfo сертификата.
+// Fingerprint computes the fingerprint over the certificate's
+// SubjectPublicKeyInfo.
 //
-// Считается именно ключ, а не сертификат целиком: сервер вправе перевыпустить
-// сертификат с тем же ключом (продление срока), и требовать в этом случае
-// нового подтверждения от пользователя значило бы приучать его подтверждать
-// смену ключа не глядя — ровно то, от чего вся эта проверка защищает.
+// It is the key that is hashed, not the whole certificate: a server may
+// reissue a certificate with the same key (term extension), and demanding a
+// fresh user confirmation in that case would train users to confirm key
+// changes without looking — exactly the habit this check exists to prevent.
 func Fingerprint(certDER []byte) (string, error) {
 	cert, err := x509.ParseCertificate(certDER)
 	if err != nil {
@@ -38,22 +40,24 @@ func Fingerprint(certDER []byte) (string, error) {
 	return fingerprintPrefix + base64.RawStdEncoding.EncodeToString(sum[:]), nil
 }
 
-// SubjectPublicKey возвращает содержимое BIT STRING из SubjectPublicKeyInfo —
-// то есть сам открытый ключ, без обёртки с идентификатором алгоритма.
+// SubjectPublicKey returns the BIT STRING contents of the
+// SubjectPublicKeyInfo — the public key itself, without the algorithm-identifier
+// wrapper.
 //
-// Это НЕ то же самое, что материал отпечатка выше, и разница здесь
-// намеренная, а не небрежность:
+// This is NOT the same as the fingerprint material above, and the difference
+// is deliberate, not sloppiness:
 //
-//   - Fingerprint считается от SubjectPublicKeyInfo целиком. Так принято при
-//     пиннинге (RFC 6698, HPKP): включённый идентификатор алгоритма исключает
-//     совпадение ключей разных алгоритмов.
-//   - CredSSP привязывается именно к содержимому BIT STRING. Это не наш выбор,
-//     а то, что делает сервер: так берут ключ и IronRDP
-//     (subject_public_key.as_bytes()), и FreeRDP (i2d_PublicKey). Посчитать
-//     привязку от другого материала — значит не сойтись с сервером.
+//   - Fingerprint hashes the SubjectPublicKeyInfo as a whole. That is the
+//     convention for pinning (RFC 6698, HPKP): the included algorithm
+//     identifier rules out key collisions across different algorithms.
+//   - CredSSP binds to the BIT STRING contents. That is not our choice but
+//     what the server does: both IronRDP (subject_public_key.as_bytes()) and
+//     FreeRDP (i2d_PublicKey) take the key this way. Computing the binding
+//     over other material simply fails to match the server.
 //
-// Функция живёт здесь, а не в credssp, чтобы разбор сертификатов остался в
-// одном пакете: credssp получает готовые байты и про x509 не знает.
+// The function lives here rather than in credssp so that certificate parsing
+// stays in one package: credssp receives ready bytes and knows nothing about
+// x509.
 func SubjectPublicKey(certDER []byte) ([]byte, error) {
 	cert, err := x509.ParseCertificate(certDER)
 	if err != nil {

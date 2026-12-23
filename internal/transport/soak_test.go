@@ -14,12 +14,12 @@ func (s *countingSender) SendChannelFrame(_ uint32, _ []byte) error {
 	return nil
 }
 
-// Долгая сессия не должна оставлять за собой горутины.
+// A long session must not leave goroutines behind.
 //
-// Раньше каждый кадр поднимал две сторожевые горутины и два канала — на
-// секунду видео это тысячи. Они завершались, но платить за них приходилось
-// ровно в тот момент, когда кадров много, то есть при всплеске. Тест сторожит
-// именно это: путь записи при доступном кредите обязан быть без горутин.
+// Earlier, every frame spawned a watchdog goroutine and a channel — thousands
+// per second of video. They did finish, but you paid for them exactly when
+// there are many frames, i.e. during a burst. The test guards precisely this:
+// the write path with credit available must be goroutine-free.
 func TestWriteDoesNotSpawnGoroutinesPerFrame(t *testing.T) {
 	sender := &countingSender{}
 	const frames = 50000
@@ -42,14 +42,15 @@ func TestWriteDoesNotSpawnGoroutinesPerFrame(t *testing.T) {
 	if sender.frames != frames {
 		t.Fatalf("отправлено %d кадров из %d", sender.frames, frames)
 	}
-	// Допуск на планировщик, но не на горутину-на-кадр: та дала бы порядки.
+	// A tolerance for the scheduler, but not for a goroutine-per-frame: that
+	// would give orders of magnitude.
 	if after > before+5 {
 		t.Fatalf("горутин было %d, стало %d — путь записи их плодит", before, after)
 	}
 }
 
-// Тот же путь, но без единой аллокации: мусор на кадр — это работа сборщика
-// ровно во время всплеска кадров.
+// The same path, but without a single allocation: garbage per frame is
+// garbage-collector work exactly during a frame burst.
 func TestWriteAllocatesNothingPerFrame(t *testing.T) {
 	sender := &countingSender{}
 	conn := transport.NewConn(1, transport.Addr{}, sender,

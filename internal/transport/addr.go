@@ -2,15 +2,15 @@ package transport
 
 import "fmt"
 
-// Addr — синтетический адрес канальной трубы.
+// Addr is a synthetic address for the channel pipe.
 //
-// У канала нет ни IP, ни порта: другой конец строит и держит хост, а плагин в
-// AppContainer вообще не имеет сетевых прав. Но net.Conn обязан отдавать адреса,
-// и crypto/tls их спрашивает, поэтому нужен честный ответ вместо nil, на
-// котором вызывающий получит панику.
+// A channel has neither an IP nor a port: the other end is built and held by
+// the host, and the plugin inside an AppContainer has no network rights at
+// all. But net.Conn must return addresses and crypto/tls asks for them, so an
+// honest answer is needed instead of nil — which would hand the caller a panic.
 //
-// Сеть называется xqs-channel, а не подделывается под tcp: адрес, выглядящий
-// как настоящий, ввёл бы в заблуждение и в логах, и в отладчике.
+// The network is named xqs-channel rather than faking tcp: an address that
+// looks real would mislead both in logs and in the debugger.
 type Addr struct {
 	Purpose   string
 	ChannelID uint32

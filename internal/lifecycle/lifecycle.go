@@ -1,5 +1,5 @@
-// Package lifecycle держит машину состояний плагина: то, что ядро вызывает до
-// и после всякой полезной работы.
+// Package lifecycle holds the plugin's state machine: what the core calls
+// before and after any useful work.
 package lifecycle
 
 import (
@@ -8,11 +8,12 @@ import (
 	"xqs-plugin-rdp/internal/ipc"
 )
 
-// pluginAPIVersion — версия Plugin API, под которую написан плагин. Совпадает с
-// requires.pluginApi в манифесте; расхождение между ними — дефект сборки.
+// pluginAPIVersion — the Plugin API version the plugin is written against.
+// It matches requires.pluginApi in the manifest; a mismatch between the two
+// is a build defect.
 const pluginAPIVersion = "1.0.0"
 
-// State — состояние процесса плагина.
+// State — the state of the plugin process.
 type State int
 
 const (
@@ -37,10 +38,10 @@ func (s State) String() string {
 	}
 }
 
-// Manager обслуживает методы жизненного цикла и хранит текущее состояние.
+// Manager serves the lifecycle methods and keeps the current state.
 //
-// Он ничего не знает ни про RDP, ни про каналы: его единственная забота —
-// порядок, в котором ядро нас поднимает и опускает.
+// It knows nothing about RDP or channels: its only concern is the order in
+// which the core brings us up and takes us down.
 type Manager struct {
 	mu       sync.Mutex
 	state    State
@@ -64,15 +65,15 @@ func NewManager() *Manager {
 	return m
 }
 
-// Register вешает методы жизненного цикла на диспетчер.
+// Register hangs the lifecycle methods on the dispatcher.
 func (m *Manager) Register(d *ipc.Dispatcher) {
 	for method, h := range m.handlers {
 		d.Handle(method, h)
 	}
 }
 
-// HandlerFor отдаёт обработчик метода напрямую. Нужен композиционному корню и
-// тестам, которым диспетчер только мешает.
+// HandlerFor hands out a method's handler directly. Needed by the
+// composition root and by tests for which a dispatcher only gets in the way.
 func (m *Manager) HandlerFor(method string) ipc.Handler { return m.handlers[method] }
 
 func (m *Manager) State() State {
@@ -81,7 +82,7 @@ func (m *Manager) State() State {
 	return m.state
 }
 
-// Done закрывается ровно один раз, когда ядро попросило нас завершиться.
+// Done closes exactly once, when the core has asked us to terminate.
 func (m *Manager) Done() <-chan struct{} { return m.done }
 
 func (m *Manager) initialize(ipc.Request) (any, *ipc.Error) {
@@ -94,9 +95,9 @@ func (m *Manager) initialize(ipc.Request) (any, *ipc.Error) {
 func (m *Manager) activate(ipc.Request) (any, *ipc.Error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// Порядок задаёт ядро. Activate вне StateInitialized означает, что мы
-	// неверно поняли контракт, и молча продолжить — худшее из возможного:
-	// дальше поедет сессия поверх непроинициализированного процесса.
+	// The core sets the order. Activate outside StateInitialized means we
+	// misread the contract, and silently carrying on is the worst of the
+	// options: a session would then run on top of an uninitialized process.
 	if m.state != StateInitialized {
 		return nil, &ipc.Error{
 			Code:    ipc.CodeInvalidRequest,
@@ -116,10 +117,10 @@ func (m *Manager) deactivate(ipc.Request) (any, *ipc.Error) {
 	return nil, nil
 }
 
-// shutdown идемпотентен: ядро вправе прислать его повторно, в том числе на фоне
-// собственного таймаута, и второй вызов обязан быть no-op, а не паникой на
-// закрытом канале. Он также законен без initialize — процесс могут свернуть,
-// так и не дойдя до инициализации.
+// shutdown is idempotent: the core may send it again, including while its
+// own timeout is running, and the second call must be a no-op, not a panic
+// on a closed channel. It is also legal without initialize — the process may
+// be folded away before ever reaching initialization.
 func (m *Manager) shutdown(ipc.Request) (any, *ipc.Error) {
 	m.mu.Lock()
 	m.state = StateStopped
@@ -128,13 +129,13 @@ func (m *Manager) shutdown(ipc.Request) (any, *ipc.Error) {
 	return nil, nil
 }
 
-// ping отвечает в любом состоянии и ничего не меняет: это проверка живости
-// процесса, а не часть протокола запуска.
+// ping answers in any state and changes nothing: it is a liveness check of
+// the process, not part of the startup protocol.
 func (m *Manager) ping(ipc.Request) (any, *ipc.Error) {
 	return map[string]any{"ok": true}, nil
 }
 
-// APIVersion сообщает версию Plugin API, под которую написан плагин. Она же
-// стоит в requires.pluginApi манифеста, и тест композиционного корня следит,
-// чтобы эти два места не разъехались.
+// APIVersion reports the Plugin API version the plugin is written against.
+// The same value sits in the manifest's requires.pluginApi, and the
+// composition root test watches that the two places do not drift apart.
 func APIVersion() string { return pluginAPIVersion }

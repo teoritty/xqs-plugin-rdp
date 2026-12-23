@@ -6,33 +6,36 @@ import (
 	"fmt"
 )
 
-// ErrNoNegotiation — в Connection Request не было структуры согласования.
+// ErrNoNegotiation — the Connection Request carried no negotiation structure.
 var ErrNoNegotiation = errors.New("x224: в Connection Request нет RDP_NEG_REQ")
 
-// RewriteRequestForServer переписывает запрошенные протоколы браузера на
-// HYBRID и только на него.
+// RewriteRequestForServer rewrites the browser's requested protocols to
+// HYBRID and to HYBRID only.
 //
-// Это половина точки отсечения: браузер NLA не делает (страница отключает его
-// флагом enableCredssp), а мы просим у сервера NLA и выполняем его сами.
-// Вторая половина — ответ сервера, который уезжает браузеру без правок:
-// см. proxy.serverLeg.connectConfirm и объяснение там.
+// This is half of the cutoff point: the browser does not do NLA (the page
+// disables it with the enableCredssp flag), while we ask the server for NLA
+// and perform it ourselves. The other half — the reply to the browser with
+// selected = SSL and the MCS message patch: see proxy.browserResponse and
+// mcs.go.
 //
-// HYBRID_EX сознательно не запрашивается, хотя сервер его поддерживает и
-// выбрал бы (проверено на 192.168.31.38): HYBRID_EX добавляет после CredSSP
-// Early User Authorization Result PDU, то есть ещё одно состояние в машине,
-// которая и так терминирует безопасность. Мы просим ровно то, что умеем
-// довести до конца.
+// HYBRID_EX is deliberately not requested even though the server supports it
+// and would pick it (verified against a live Windows server with mandatory
+// NLA): HYBRID_EX adds an Early User Authorization Result PDU after CredSSP,
+// i.e. yet another piece of state in a machine that already terminates
+// security. We ask only for what we know how to finish.
 //
-// Переменная часть (routingToken, Cookie) переносится байт в байт: сервер по
-// ней маршрутизирует, и её потеря выглядела бы как «иногда не подключается».
+// The variable part (routingToken, Cookie) is carried over byte for byte: the
+// server routes by it, and losing it would show up as "sometimes it just
+// does not connect".
 func RewriteRequestForServer(b []byte) ([]byte, error) {
 	req, err := ParseConnectRequest(b)
 	if err != nil {
 		return nil, err
 	}
-	// Дописать NEG_REQ туда, где его не было, значило бы изменить длину и
-	// смысл запроса, а не переписать поле. Такой запрос браузера означает
-	// standard RDP security, и это отдельный разговор, а не наш случай.
+	// Appending a NEG_REQ where there was none would change the length and the
+	// meaning of the request, not just a field. Such a browser request means
+	// standard RDP security, and that is a separate conversation, not our
+	// case.
 	if !req.HasNegReq {
 		return nil, ErrNoNegotiation
 	}
@@ -58,12 +61,13 @@ func buildConnectRequest(variable []byte, flags byte, requested uint32) ([]byte,
 	return out, nil
 }
 
-// RequireHybrid проверяет, что сервер выбрал именно CredSSP.
+// RequireHybrid checks that the server chose exactly CredSSP.
 //
-// Функция отдельная и с говорящим именем нарочно: это защита от downgrade, и
-// она не должна раствориться в цепочке if-ов, где её легко не заметить при
-// правке. Всё, кроме HYBRID, — отказ: пользователь просил NLA, и продолжить
-// без него значит выдать за защищённое соединение то, чем оно не является.
+// A separate function with a speaking name on purpose: this is the downgrade
+// guard, and it must not dissolve into a chain of ifs where a future edit can
+// miss it. Everything other than HYBRID is a refusal: the user asked for NLA,
+// and continuing without it would pass off as a secure connection something
+// that is not one.
 func RequireHybrid(selected uint32) error {
 	if selected == ProtocolHybrid {
 		return nil

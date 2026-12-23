@@ -8,14 +8,14 @@ import (
 	"github.com/bodgit/ntlmssp"
 )
 
-// maxTSRequest — потолок одного TSRequest.
+// maxTSRequest is the ceiling for a single TSRequest.
 //
-// Длина приходит от сервера, с которым мы ещё не аутентифицировались, то есть
-// от недоверенной стороны. Без потолка первый же встречный смог бы заказать
-// нам аллокацию любого размера.
+// The length comes from a server we have not authenticated with yet, i.e. an
+// untrusted side. Without a ceiling the first server we meet could order an
+// allocation of any size.
 const maxTSRequest = 64 << 10
 
-// Коды NTSTATUS, которые сервер реально возвращает на этом шаге.
+// NTSTATUS codes the server actually returns at this step.
 const (
 	statusLogonFailure        uint32 = 0xC000006D
 	statusAccountRestriction  uint32 = 0xC000006E
@@ -28,11 +28,11 @@ const (
 	statusLogonTypeNotGranted uint32 = 0xC000015B
 )
 
-// ErrRejected — сервер вернул errorCode.
+// ErrRejected — the server returned an errorCode.
 type ErrRejected struct {
-	// Code — NTSTATUS. Хранится как uint32, а не int: в DER он приходит знаковым,
-	// и 0xC000006D читается как -0x3fffff93 — значение, по которому невозможно
-	// ни узнать статус, ни найти его в документации.
+	// Code is an NTSTATUS. Stored as uint32, not int: in DER it arrives signed,
+	// and 0xC000006D reads as -0x3fffff93 — a value that neither identifies the
+	// status nor can be found in the documentation.
 	Code uint32
 }
 
@@ -40,9 +40,9 @@ func (e *ErrRejected) Error() string {
 	return fmt.Sprintf("credssp: сервер отклонил аутентификацию: %s (NTSTATUS %#08x)", ntstatusText(e.Code), e.Code)
 }
 
-// ntstatusText переводит статус в то, что пользователь может починить.
-// «Неверный логин или пароль» и «учётная запись заблокирована» требуют разных
-// действий, и различить их — единственная причина, по которой эта таблица есть.
+// ntstatusText turns a status into something the user can act on. "Wrong
+// login or password" and "account locked out" require different actions, and
+// telling them apart is the only reason this table exists.
 func ntstatusText(code uint32) string {
 	switch code {
 	case statusLogonFailure:
@@ -68,49 +68,53 @@ func ntstatusText(code uint32) string {
 	}
 }
 
-// Credentials — то, чем аутентифицируемся.
+// Credentials — what we authenticate with.
 //
-// Password — []byte, а не string, и владеет им вызывающий: пакет его не
-// зануляет, потому что не знает, нужен ли пароль дальше (например, для
-// повторной попытки).
+// Password is []byte, not string, and the caller owns it: the package does
+// not zero it, because it does not know whether the password is needed later
+// (for example, for a retry).
 type Credentials struct {
 	Domain   string
 	Username string
 	Password []byte
 }
 
-// Authenticate проводит полный обмен CredSSP поверх уже установленного TLS.
+// Authenticate performs the full CredSSP exchange over an already
+// established TLS connection.
 //
-// rw — открытый поток внутри TLS-туннеля к серверу.
+// rw — the cleartext stream inside the TLS tunnel to the server.
 //
-// serverPubKey — содержимое BIT STRING из SubjectPublicKeyInfo сертификата
-// сервера (trust.SubjectPublicKey), а НЕ вся структура SPKI и не материал
-// отпечатка. Так берут ключ и Windows, и IronRDP, и FreeRDP; посчитав привязку
-// от SPKI целиком, мы получаем от сервера обрыв TLS без объяснений — проверено.
+// serverPubKey — the BIT STRING contents from the server certificate's
+// SubjectPublicKeyInfo (trust.SubjectPublicKey), NOT the whole SPKI structure
+// and not the fingerprint material. That is how Windows, IronRDP and FreeRDP
+// all take the key; computing the binding over the full SPKI gets a TLS abort
+// from the server — verified.
 //
-// Порядок обмена (MS-CSSP 3.1.5), три сообщения от нас и два от сервера:
+// Exchange order (MS-CSSP 3.1.5), three messages from us and two from the
+// server:
 //
-//  1. клиент → negoTokens[NTLM NEGOTIATE]
-//  2. сервер → negoTokens[NTLM CHALLENGE]
-//  3. клиент → negoTokens[NTLM AUTHENTICATE] + clientNonce + pubKeyAuth
-//  4. сервер → pubKeyAuth = Wrap(ServerClientHash)
-//  5. клиент → authInfo = Wrap(TSCredentials)
+//  1. client → negoTokens[NTLM NEGOTIATE]
+//  2. server → negoTokens[NTLM CHALLENGE]
+//  3. client → negoTokens[NTLM AUTHENTICATE] + clientNonce + pubKeyAuth
+//  4. server → pubKeyAuth = Wrap(ServerClientHash)
+//  5. client → authInfo = Wrap(TSCredentials)
 //
-// Ключевая тонкость — шаг 3: AUTHENTICATE и pubKeyAuth едут в ОДНОМ TSRequest.
-// Отправить AUTHENTICATE отдельно и ждать ответа нельзя: сервер отвечает только
-// после того, как получит привязку, и обе стороны встают в ожидание. Проверено
-// на живом сервере — с неверным паролем этого не видно, потому что сервер
-// отвечает отказом сразу, и дефект проявляется ровно тогда, когда
-// аутентификация проходит.
+// The key subtlety is step 3: AUTHENTICATE and pubKeyAuth travel in ONE
+// TSRequest. Sending AUTHENTICATE separately and waiting for a reply does
+// not work: the server answers only once it has the binding, so both sides
+// end up waiting for the other. Verified on a live server — with a wrong
+// password this is invisible, because the server refuses immediately; the
+// defect shows up exactly when authentication succeeds.
 //
-// Шаг 4 — не формальность: он доказывает, что тот, кто владеет ключом сессии
-// NTLM, владеет и ключом сертификата. Пропустить его значит согласиться, что
-// между нами и сервером мог стоять кто угодно.
+// Step 4 is not a formality: it proves that whoever holds the NTLM session
+// key also holds the certificate key. Skipping it means accepting that anyone
+// could have been sitting between us and the server.
 //
-// Обмен расписан явно, а не циклом «пока не завершено»: у NTLM ровно три
-// сообщения, и обобщённый цикл лишь притворялся бы, что их может быть больше,
-// раскладывая при этом настоящие три неверно. Kerberos с его переменным числом
-// шагов — отдельная фаза и отдельная функция.
+// The exchange is spelled out explicitly rather than as a "loop until done":
+// NTLM has exactly three messages, and a generalized loop would only pretend
+// there could be more while laying out the real three incorrectly. Kerberos,
+// with its variable number of steps, is a separate implementation and a
+// separate function.
 func Authenticate(rw io.ReadWriter, serverPubKey []byte, creds Credentials) error {
 	if len(serverPubKey) == 0 {
 		return errors.New("credssp: пустой открытый ключ сервера")
@@ -124,7 +128,7 @@ func Authenticate(rw io.ReadWriter, serverPubKey []byte, creds Credentials) erro
 		return fmt.Errorf("credssp: инициализация NTLM: %w", err)
 	}
 
-	// Шаг 1: NTLM NEGOTIATE.
+	// Step 1: NTLM NEGOTIATE.
 	negotiate, err := client.Authenticate(nil, nil)
 	if err != nil {
 		return fmt.Errorf("credssp: NTLM negotiate: %w", err)
@@ -133,7 +137,7 @@ func Authenticate(rw io.ReadWriter, serverPubKey []byte, creds Credentials) erro
 		return err
 	}
 
-	// Шаг 2: NTLM CHALLENGE.
+	// Step 2: NTLM CHALLENGE.
 	challenge, err := readTSRequest(rw)
 	if err != nil {
 		return err
@@ -141,8 +145,8 @@ func Authenticate(rw io.ReadWriter, serverPubKey []byte, creds Credentials) erro
 	if challenge.HasError {
 		return &ErrRejected{Code: uint32(challenge.ErrorCode)}
 	}
-	// Версию сервер сообщает в первом же ответе; проверяем сразу, чтобы не
-	// доводить обмен до конца с непропатченным сервером.
+	// The server announces its version in the very first reply; check right
+	// away so we do not carry an unpatched server to the end of the exchange.
 	if err := CheckServerVersion(challenge.Version); err != nil {
 		return err
 	}
@@ -150,7 +154,7 @@ func Authenticate(rw io.ReadWriter, serverPubKey []byte, creds Credentials) erro
 		return errors.New("credssp: сервер не прислал NTLM CHALLENGE")
 	}
 
-	// Шаг 3: NTLM AUTHENTICATE вместе с привязкой к ключу — одним сообщением.
+	// Step 3: NTLM AUTHENTICATE together with the key binding — one message.
 	authenticate, err := client.Authenticate(challenge.NegoToken, nil)
 	if err != nil {
 		return fmt.Errorf("credssp: NTLM authenticate: %w", err)
@@ -180,7 +184,7 @@ func Authenticate(rw io.ReadWriter, serverPubKey []byte, creds Credentials) erro
 		return err
 	}
 
-	// Шаг 4: сервер обязан доказать владение ключом.
+	// Step 4: the server must prove it holds the key.
 	resp, err := readTSRequest(rw)
 	if err != nil {
 		return err
@@ -199,7 +203,7 @@ func Authenticate(rw io.ReadWriter, serverPubKey []byte, creds Credentials) erro
 		return err
 	}
 
-	// Шаг 5: учётные данные. Открытая форма живёт ровно до шифрования.
+	// Step 5: the credentials. The cleartext form lives only until encryption.
 	plain, err := EncodeCredentials(creds.Domain, creds.Username, creds.Password)
 	if err != nil {
 		return err
@@ -212,11 +216,11 @@ func Authenticate(rw io.ReadWriter, serverPubKey []byte, creds Credentials) erro
 	return writeTSRequest(rw, TSRequest{Version: Version, AuthInfo: sealedCreds})
 }
 
-// wrap шифрует и подписывает по правилам GSS-обёртки NTLM.
+// wrap encrypts and signs per the NTLM GSS-unwrap rules.
 //
-// MS-CSSP ждёт подпись ПЕРЕД зашифрованными данными, а Wrap возвращает их
-// раздельно. Порядок здесь — не деталь оформления: перепутанный, он даёт
-// сообщение, которое сервер отвергнет без объяснений.
+// MS-CSSP expects the signature BEFORE the encrypted data, while Wrap returns
+// them separately. The order here is not cosmetic: swapped, it produces a
+// message the server rejects without explanation.
 func wrap(s *ntlmssp.SecuritySession, plaintext []byte) ([]byte, error) {
 	sealed, signature, err := s.Wrap(plaintext)
 	if err != nil {
@@ -228,7 +232,7 @@ func wrap(s *ntlmssp.SecuritySession, plaintext []byte) ([]byte, error) {
 	return out, nil
 }
 
-// ntlmSignatureLen — длина подписи NTLM (MS-NLMP 2.2.2.9, версия 1).
+// ntlmSignatureLen is the NTLM signature length (MS-NLMP 2.2.2.9, version 1).
 const ntlmSignatureLen = 16
 
 func unwrap(s *ntlmssp.SecuritySession, wrapped []byte) ([]byte, error) {
@@ -249,11 +253,12 @@ func writeTSRequest(w io.Writer, r TSRequest) error {
 	return nil
 }
 
-// readTSRequest читает ровно один TSRequest.
+// readTSRequest reads exactly one TSRequest.
 //
-// TSRequest — DER SEQUENCE, и его длина известна из заголовка, поэтому читаем
-// заголовок, затем ровно тело. Читать «сколько дадут» здесь нельзя: за
-// TSRequest в том же потоке идут следующие сообщения.
+// TSRequest is a DER SEQUENCE whose length is known from the header, so we
+// read the header and then exactly the body. Reading "whatever is given" is
+// not possible here: the next messages follow the TSRequest in the same
+// stream.
 func readTSRequest(r io.Reader) (TSRequest, error) {
 	header, bodyLen, err := readDERHeader(r)
 	if err != nil {
@@ -270,8 +275,8 @@ func readTSRequest(r io.Reader) (TSRequest, error) {
 	return UnmarshalTSRequest(buf)
 }
 
-// readDERHeader читает тег и длину DER, возвращая прочитанные байты и длину
-// тела.
+// readDERHeader reads the DER tag and length, returning the bytes read and the
+// body length.
 func readDERHeader(r io.Reader) ([]byte, int, error) {
 	var head [2]byte
 	if _, err := io.ReadFull(r, head[:]); err != nil {

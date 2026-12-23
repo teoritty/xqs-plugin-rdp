@@ -5,22 +5,23 @@ import (
 	"fmt"
 )
 
-// PeerMaterial возвращает байты, по которым ядро узнаёт этот сервер, —
-// SubjectPublicKeyInfo сертификата.
+// PeerMaterial returns the bytes by which the core recognizes this server —
+// the certificate's SubjectPublicKeyInfo.
 //
-// Именно SPKI, а не сертификат целиком: сервер вправе перевыпустить сертификат
-// с тем же ключом (продление срока), и требовать в этом случае нового
-// подтверждения от пользователя значило бы приучать его подтверждать смену
-// ключа не глядя — ровно то, от чего вся проверка защищает.
+// Exactly the SPKI, not the whole certificate: a server may reissue a
+// certificate with the same key (term extension), and demanding a fresh user
+// confirmation in that case would train users to confirm key changes without
+// looking — exactly what this whole check protects against.
 //
-// И именно SPKI, а не голый ключ: включённый идентификатор алгоритма исключает
-// совпадение ключей разных алгоритмов (RFC 6698, HPKP). Материал для привязки
-// CredSSP берётся другой функцией — см. SubjectPublicKey и объяснение там,
-// почему это два разных значения, а не небрежность.
+// And exactly the SPKI, not the bare key: the included algorithm identifier
+// rules out key collisions across algorithms (RFC 6698, HPKP). The material
+// for the CredSSP binding comes from a different function — see
+// SubjectPublicKey and the explanation there of why these are two different
+// values, not sloppiness.
 //
-// Ядро считает отпечаток само, тем же способом, что и Fingerprint ниже: от
-// материала, который мы прислали. Поэтому то, что увидит пользователь в
-// диалоге, совпадает с тем, что мы пишем в журнал.
+// The core computes the fingerprint itself, the same way as Fingerprint below,
+// over the material we sent. So what the user sees in the dialog matches what
+// we write to the log.
 func PeerMaterial(certDER []byte) ([]byte, error) {
 	cert, err := x509.ParseCertificate(certDER)
 	if err != nil {

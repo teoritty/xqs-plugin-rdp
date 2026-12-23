@@ -8,18 +8,18 @@ import (
 	"xqs-plugin-rdp/internal/x224"
 )
 
-// ReadPDU обязан взять ровно один пакет и не тронуть следующий байт: сразу за
-// Connection Confirm по тому же потоку идёт TLS ClientHello, и лишний
-// прочитанный байт увёл бы его у crypto/tls.
+// ReadPDU must take exactly one packet and not touch the next byte: right
+// after the Connection Confirm in the same stream comes the TLS ClientHello,
+// and one extra byte read would take it away from crypto/tls.
 func TestReadPDUStopsAtPacketBoundary(t *testing.T) {
-	// Connection Confirm с NEG_RSP, собранный здесь же: ReadPDU проверяется на
-	// границе пакета, а не на чьей-то ещё функции.
+	// A Connection Confirm with NEG_RSP built right here: ReadPDU is checked
+	// at the packet boundary, not through somebody else's function.
 	cc := []byte{
 		0x03, 0x00, 0x00, 0x13,
 		0x0E, 0xD0, 0x00, 0x00, 0x00, 0x00, 0x00,
 		0x02, 0x00, 0x08, 0x00, 0x02, 0x00, 0x00, 0x00,
 	}
-	trailing := []byte{0x16, 0x03, 0x01} // начало TLS-записи
+	trailing := []byte{0x16, 0x03, 0x01} // start of a TLS record
 	r := bytes.NewReader(append(append([]byte(nil), cc...), trailing...))
 
 	got, err := x224.ReadPDU(r)
@@ -45,8 +45,8 @@ func TestReadPDURejectsBadInput(t *testing.T) {
 		"обрыв в заголовке":       {0x03, 0x00},
 		"не TPKT":                 {0x04, 0x00, 0x00, 0x0B, 0x06, 0xD0, 0x00, 0x00, 0x00, 0x00, 0x00},
 		"length меньше заголовка": {0x03, 0x00, 0x00, 0x02},
-		// Длина приходит от недоверенной стороны: потолок обязан сработать до
-		// аллокации, а не после.
+		// The length comes from an untrusted side: the ceiling must fire
+		// before the allocation, not after.
 		"length сверх потолка": append(oversize, make([]byte, 16)...),
 		"тело оборвано":        {0x03, 0x00, 0x00, 0x13, 0x0E, 0xD0},
 	}

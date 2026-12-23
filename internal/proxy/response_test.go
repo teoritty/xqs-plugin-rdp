@@ -9,11 +9,12 @@ import (
 	"xqs-plugin-rdp/internal/x224"
 )
 
-// csCorePDU собирает пакет, устроенный как настоящий MCS Connect Initial:
-// префикс, блок CS_CORE с заявленной длиной и хвост.
+// csCorePDU builds a packet arranged like a real MCS Connect Initial: a
+// prefix, a CS_CORE block with a declared length, and a tail.
 //
-// Размер блока и смещение поля — из MS-RDPBCGR 2.2.1.3.2, те же, по которым
-// поле нашлось в живом пакете ironrdp-web (383 байта, блок на смещении 137).
+// The block size and field offset come from MS-RDPBCGR 2.2.1.3.2 — the same
+// ones by which the field was found in a live ironrdp-web packet (383 bytes,
+// block at offset 137).
 func csCorePDU(prefixLen int, selected uint32) []byte {
 	const blockLen = 216
 	out := make([]byte, prefixLen)
@@ -28,12 +29,12 @@ func csCorePDU(prefixLen int, selected uint32) []byte {
 	return append(out, 0xBB, 0xBB)
 }
 
-// РЕГРЕССИЯ: серверу уходит протокол, который он сам и выбрал.
+// REGRESSION: the server gets the protocol it selected itself.
 //
-// Браузеру мы называем SSL — иначе клиент отвергнет ответ. Сервер по
-// MS-RDPBCGR 3.3.5.3.1 обрывает соединение, если clientCoreData не подтверждает
-// его выбор. Пока поле не правилось, это выглядело как бесконечное
-// «authenticating»: рвётся уже после точки отсечения.
+// We tell the browser SSL — otherwise the client rejects the response. Per
+// MS-RDPBCGR 3.3.5.3.1 the server drops the connection when clientCoreData
+// does not confirm its choice. Until the field was patched, this looked like
+// endless "authenticating": it breaks after the cutoff point.
 func TestPatchServerSelectedProtocolRewritesTheField(t *testing.T) {
 	pdu := csCorePDU(137, x224.ProtocolSSL)
 
@@ -46,8 +47,8 @@ func TestPatchServerSelectedProtocolRewritesTheField(t *testing.T) {
 	}
 }
 
-// Правится ровно четыре байта: всё остальное — данные клиента, и трогать их
-// нам нечем и незачем.
+// Exactly four bytes are patched: everything else is client data, and we
+// have neither the means nor the reason to touch it.
 func TestPatchServerSelectedProtocolTouchesNothingElse(t *testing.T) {
 	pdu := csCorePDU(137, x224.ProtocolSSL)
 	before := append([]byte(nil), pdu...)
@@ -63,8 +64,8 @@ func TestPatchServerSelectedProtocolTouchesNothingElse(t *testing.T) {
 	}
 }
 
-// Поле необязательное. Его отсутствие — не повод рвать подключение: серверу
-// такому клиенту нечего предъявить.
+// The field is optional. Its absence is no reason to tear down the
+// connection: the server has nothing to fault such a client with.
 func TestPatchServerSelectedProtocolReportsAMissingBlock(t *testing.T) {
 	cases := map[string][]byte{
 		"нет блока": bytes.Repeat([]byte{0xAA}, 300),
@@ -90,8 +91,8 @@ func TestPatchServerSelectedProtocolReportsAMissingBlock(t *testing.T) {
 	}
 }
 
-// Читается ровно один пакет: сразу за ним идёт поток, который релей забирает
-// себе, и лишний прочитанный байт увёл бы у него начало.
+// Exactly one packet is read: right after it comes the stream that the relay
+// takes for itself, and one extra read byte would steal its beginning.
 func TestForwardConnectInitialReadsExactlyOnePDU(t *testing.T) {
 	pdu := csCorePDU(137, x224.ProtocolSSL)
 	binary.BigEndian.PutUint16(pdu[2:4], uint16(len(pdu)))
@@ -121,9 +122,9 @@ func TestForwardConnectInitialReadsExactlyOnePDU(t *testing.T) {
 	}
 }
 
-// Браузеру называется SSL — единственное, что примет клиент с выключенным
-// CredSSP. Его собственные слова: «client advertised SSL, but server selected
-// HYBRID» (ironrdp-connector/src/lib.rs:409), проверено на стенде.
+// The browser is told SSL — the only thing a client with CredSSP turned off
+// will accept. Its own words: "client advertised SSL, but server selected
+// HYBRID" (ironrdp-connector/src/lib.rs:409), verified on the live test rig.
 func TestBrowserResponseTellsTheBrowserSSL(t *testing.T) {
 	raw, err := browserResponse(serverLeg{
 		chain:    [][]byte{{0x30, 0x82, 0x01}},

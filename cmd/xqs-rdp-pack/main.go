@@ -1,11 +1,11 @@
-// Command xqs-rdp-pack собирает .xqsp — установочный бандл плагина.
+// Command xqs-rdp-pack builds the .xqsp — the plugin's install bundle.
 //
-// Формат (ADR-016 ядра): ZIP из plugin.json, бинаря, дерева ui/ и SHA256SUMS,
-// где суммы покрывают всё, кроме самого файла сумм.
+// Format (core ADR-016): a ZIP of plugin.json, the binary, the ui/ tree and
+// SHA256SUMS, where the sums cover everything except the sums file itself.
 //
-// Инструмент отдельной командой, а не скриптом на shell/PowerShell, ровно по
-// одной причине: он обязан работать одинаково на всех платформах, где мы
-// собираемся, а два скрипта на двух языках разъезжаются молча.
+// The tool is a separate command rather than a shell/PowerShell script for
+// exactly one reason: it must work identically on every platform we build
+// for, and two scripts in two languages drift apart silently.
 package main
 
 import (
@@ -25,7 +25,7 @@ import (
 	"strings"
 )
 
-// checksumsFile — имя, которое ищет ядро.
+// checksumsFile — the name the core looks for.
 const checksumsFile = "SHA256SUMS"
 
 type platform struct {
@@ -117,11 +117,11 @@ func buildBundle(root, outPath string, p platform) error {
 	return pack(stage, outPath)
 }
 
-// compile собирает статический бинарь.
+// compile builds a static binary.
 //
-// CGO_ENABLED=0 обязателен: с cgo бинарь тянет зависимость от системной libc
-// той машины, где собран, и на другой просто не запустится — а плагин должен
-// работать у пользователя, а не у нас.
+// CGO_ENABLED=0 is mandatory: with cgo the binary drags in a dependency on
+// the system libc of the machine it was built on and simply will not start
+// on another — and the plugin has to work at the user's, not at ours.
 func compile(root, outPath string, p platform) error {
 	cmd := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", outPath, "./cmd/xqs-rdp")
 	cmd.Dir = root
@@ -134,12 +134,12 @@ func compile(root, outPath string, p platform) error {
 	return cmd.Run()
 }
 
-// writeManifest кладёт plugin.json, поправив engine.entry под платформу.
+// writeManifest writes plugin.json with engine.entry adjusted per platform.
 //
-// В манифесте поле одно, а имя бинаря на Windows отличается расширением.
-// Разложить это по разным файлам нельзя — plugin.json один; значит правит
-// упаковщик, и правит ровно одно поле, чтобы всё остальное осталось тем, что
-// лежит в репозитории и читается глазами.
+// The manifest has one field, but the binary name on Windows differs in its
+// extension. This cannot be split across different files — plugin.json is
+// single; so the packager makes the fix, and fixes exactly one field so
+// that everything else stays as it lies in the repository and reads by eye.
 func writeManifest(root, stage string, p platform) error {
 	raw, err := os.ReadFile(filepath.Join(root, "plugin.json"))
 	if err != nil {
@@ -204,9 +204,9 @@ type fileHash struct {
 	hash string
 }
 
-// pack собирает ZIP и SHA256SUMS ровно так, как их читает ядро: имена через
-// прямой слэш, строки вида "<hex>  <путь>", отсортированные по имени, сам файл
-// сумм в себя не входит.
+// pack assembles the ZIP and SHA256SUMS exactly as the core reads them:
+// names with forward slashes, lines shaped "<hex>  <path>" sorted by name,
+// and the sums file does not include itself.
 func pack(stage, outPath string) error {
 	hashes, err := hashTree(stage)
 	if err != nil {

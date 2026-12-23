@@ -8,9 +8,9 @@ import (
 	"xqs-plugin-rdp/internal/cleanpath"
 )
 
-// Граница сообщения задаётся DER, а не транспортом: сразу за
-// RDCleanPath-запросом по тому же потоку идут байты RDP, и прочитать лишнее
-// значит потерять их начало.
+// The message boundary is set by DER, not by the transport: RDP bytes follow
+// the RDCleanPath request in the same stream, and reading one byte too many
+// loses their start.
 func TestReadMessageStopsAtDERBoundary(t *testing.T) {
 	msg, err := cleanpath.BuildResponse([]byte{0x03, 0x00}, [][]byte{{0x30, 0x00}}, "h")
 	if err != nil {
@@ -35,8 +35,8 @@ func TestReadMessageStopsAtDERBoundary(t *testing.T) {
 	}
 }
 
-// Сообщение может прийти по частям: WebSocket вправе его разрезать, и
-// полагаться на «придёт одним куском» нельзя.
+// A message can arrive in pieces: the WebSocket is free to split it, and we
+// cannot rely on "it comes as one chunk".
 func TestReadMessageHandlesSplitDelivery(t *testing.T) {
 	msg, err := cleanpath.BuildResponse(bytes.Repeat([]byte{0x41}, 300), nil, "host")
 	if err != nil {
@@ -83,8 +83,8 @@ func TestReadMessageRejectsBadInput(t *testing.T) {
 		"не SEQUENCE":          {0x02, 0x01, 0x07},
 		"неопределённая длина": {0x30, 0x80},
 		"длина в 5 байт":       {0x30, 0x85, 1, 2, 3, 4, 5},
-		// Длину пишет страница в iframe — недоверенная сторона. Потолок обязан
-		// сработать до аллокации.
+		// The length is written by the iframe page — an untrusted side. The
+		// ceiling must fire before the allocation.
 		"сверх потолка": {0x30, 0x83, 0xFF, 0xFF, 0xFF},
 		"тело оборвано": {0x30, 0x10, 0x01, 0x02},
 	}

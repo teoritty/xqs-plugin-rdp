@@ -1,9 +1,10 @@
-// Package x224 разбирает и собирает X.224 Connection Request/Confirm вместе с
-// вложенной в них структурой RDP Negotiation (MS-RDPBCGR 2.2.1.1–2.2.1.2).
+// Package x224 parses and builds X.224 Connection Request/Confirm together
+// with the RDP Negotiation structure embedded in them (MS-RDPBCGR
+// 2.2.1.1–2.2.1.2).
 //
-// Пакет чистый: он не импортирует net и работает только с байтовыми срезами.
-// Именно это позволяет проверять его табличными тестами на снятых с проводов
-// байтах, без сети и без сервера.
+// The package is pure: it does not import net and works only on byte slices.
+// That is exactly what makes it testable with table tests over bytes captured
+// off the wire — no network, no server.
 package x224
 
 import (
@@ -11,7 +12,7 @@ import (
 	"fmt"
 )
 
-// Протоколы безопасности (MS-RDPBCGR 2.2.1.1.1).
+// Security protocols (MS-RDPBCGR 2.2.1.1.1).
 const (
 	ProtocolRDP      uint32 = 0x00000000 // standard RDP security
 	ProtocolSSL      uint32 = 0x00000001
@@ -19,7 +20,7 @@ const (
 	ProtocolHybridEx uint32 = 0x00000008 // CredSSP + Early User Authorization Result
 )
 
-// Коды отказа в согласовании (MS-RDPBCGR 2.2.1.2.2).
+// Negotiation failure codes (MS-RDPBCGR 2.2.1.2.2).
 const (
 	FailureSSLRequiredByServer     uint32 = 0x00000001
 	FailureSSLNotAllowedByServer   uint32 = 0x00000002
@@ -37,37 +38,38 @@ const (
 	negTypeReq    = 0x01
 	negTypeRsp    = 0x02
 	negTypeFail   = 0x03
-	negLen        = 8 // NEG_REQ, NEG_RSP и NEG_FAILURE — все ровно 8 байт
-	fixedTPDULen  = 6 // код + DST-REF + SRC-REF + class
+	negLen        = 8 // NEG_REQ, NEG_RSP and NEG_FAILURE — all exactly 8 bytes
+	fixedTPDULen  = 6 // code + DST-REF + SRC-REF + class
 )
 
-// ConnectRequest — разобранный X.224 Connection Request.
+// ConnectRequest is a parsed X.224 Connection Request.
 type ConnectRequest struct {
-	// Requested — запрошенные протоколы. Ноль означает standard RDP security
-	// (структуры согласования в запросе не было).
+	// Requested — the protocols that were requested. Zero means standard RDP
+	// security (the request carried no negotiation structure).
 	Requested uint32
-	// HasNegReq различает «запрошен RDP(0)» и «структуры согласования не было».
+	// HasNegReq distinguishes "RDP(0) was requested" from "there was no
+	// negotiation structure at all".
 	HasNegReq bool
-	// Flags из RDP_NEG_REQ.
+	// Flags from RDP_NEG_REQ.
 	Flags byte
-	// Variable — всё, что стоит до NEG_REQ: routingToken или Cookie. Сервер по
-	// нему маршрутизирует, поэтому оно обязано доехать без изменений.
+	// Variable — everything that precedes NEG_REQ: a routingToken or a Cookie.
+	// The server routes by it, so it must arrive unchanged.
 	Variable []byte
 }
 
-// ConnectConfirm — разобранный X.224 Connection Confirm.
+// ConnectConfirm is a parsed X.224 Connection Confirm.
 type ConnectConfirm struct {
-	// Selected — выбранный сервером протокол. ProtocolRDP означает, что
-	// структуры согласования в ответе не было, то есть standard RDP security.
+	// Selected — the protocol the server chose. ProtocolRDP means the response
+	// carried no negotiation structure, i.e. standard RDP security.
 	Selected uint32
 	Flags    byte
 }
 
-// NegotiationFailure — сервер отказал в согласовании и назвал причину.
+// NegotiationFailure — the server refused the negotiation and named the reason.
 //
-// Это отдельный тип, а не строка: код нужен вызывающему, чтобы отличить
-// «сервер требует NLA» от «у сервера нет сертификата», а пользователю нужен
-// внятный текст вместо «connection failed».
+// A dedicated type, not a string: the caller needs the code to tell "the
+// server demands NLA" apart from "the server has no certificate", and the
+// user needs a meaningful message instead of "connection failed".
 type NegotiationFailure struct {
 	Code uint32
 }
@@ -95,8 +97,9 @@ func failureText(code uint32) string {
 	}
 }
 
-// tpdu вычленяет TPDU из TPKT, проверяя обе длины. Возвращает также полную
-// длину TPKT, чтобы вызывающий мог убедиться, что за пакетом ничего не висит.
+// tpdu extracts the TPDU from the TPKT, checking both lengths. It also
+// returns the full TPKT length so the caller can verify that nothing trails
+// the packet.
 func tpdu(b []byte) ([]byte, error) {
 	if len(b) < tpktHeaderLen+1 {
 		return nil, fmt.Errorf("x224: усечённый TPKT (%d байт)", len(b))
@@ -120,8 +123,9 @@ func tpdu(b []byte) ([]byte, error) {
 	return t, nil
 }
 
-// splitNegotiation отделяет переменную часть (cookie) от структуры согласования.
-// Структура, если она есть, всегда последние 8 байт TPDU.
+// splitNegotiation separates the variable part (the cookie) from the
+// negotiation structure. The structure, when present, is always the last
+// 8 bytes of the TPDU.
 func splitNegotiation(t []byte) (variable, neg []byte) {
 	rest := t[fixedTPDULen:]
 	if len(rest) < negLen {
@@ -136,7 +140,7 @@ func splitNegotiation(t []byte) (variable, neg []byte) {
 	}
 }
 
-// ParseConnectRequest разбирает X.224 Connection Request.
+// ParseConnectRequest parses an X.224 Connection Request.
 func ParseConnectRequest(b []byte) (ConnectRequest, error) {
 	t, err := tpdu(b)
 	if err != nil {
@@ -163,10 +167,10 @@ func ParseConnectRequest(b []byte) (ConnectRequest, error) {
 	}, nil
 }
 
-// ParseConnectConfirm разбирает X.224 Connection Confirm.
+// ParseConnectConfirm parses an X.224 Connection Confirm.
 //
-// NEG_FAILURE возвращается как *NegotiationFailure: это разобранный отказ с
-// кодом, а не сбой разбора.
+// NEG_FAILURE comes back as *NegotiationFailure: a parsed refusal with a
+// code, not a parse failure.
 func ParseConnectConfirm(b []byte) (ConnectConfirm, error) {
 	t, err := tpdu(b)
 	if err != nil {
@@ -177,13 +181,14 @@ func ParseConnectConfirm(b []byte) (ConnectConfirm, error) {
 	}
 	variable, neg := splitNegotiation(t)
 	if neg == nil {
-		// Пустой хвост — законный ответ: сервер выбрал standard RDP security.
+		// An empty tail is a legal answer: the server chose standard RDP
+		// security.
 		//
-		// Непустой хвост, из которого не получилась структура согласования, —
-		// это мусор, и назвать его «standard RDP security» нельзя. Отказ
-		// случится в обоих случаях, но пользователю нужен верный диагноз:
-		// «сервер выбрал не NLA» и «сервер прислал испорченный ответ» — разные
-		// поводы, и лечатся они по-разному.
+		// A non-empty tail that does not form a negotiation structure is
+		// garbage, and it cannot be called "standard RDP security". The
+		// refusal happens in both cases, but the user needs the right
+		// diagnosis: "the server did not choose NLA" and "the server sent a
+		// broken response" are different causes and are fixed differently.
 		if len(variable) != 0 {
 			return ConnectConfirm{}, fmt.Errorf("x224: в Connection Confirm %d байт, не образующих структуру согласования", len(variable))
 		}

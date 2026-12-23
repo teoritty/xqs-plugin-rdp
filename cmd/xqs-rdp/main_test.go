@@ -33,8 +33,9 @@ func TestManifestDeclaresOnlyWhatWeNeed(t *testing.T) {
 	caps := m["capabilities"].(map[string]any)
 
 	ch := caps["channel"].(map[string]any)
-	// Не 8: виртуальные каналы RDP мультиплексируются внутри одного соединения,
-	// а WASM-клиент открывает ровно одну WebSocket (находка R-2).
+	// Not 8: RDP virtual channels are multiplexed inside a single
+	// connection, and the WASM client opens exactly one WebSocket (finding
+	// R-2).
 	if n := ch["maxConcurrent"].(float64); n != 2 {
 		t.Fatalf("maxConcurrent = %v, ожидалось 2", n)
 	}
@@ -50,8 +51,8 @@ func TestManifestDeclaresOnlyWhatWeNeed(t *testing.T) {
 		}
 	}
 
-	// exec требует отдельного согласия при установке и нам не нужен;
-	// filesystem не нужен, потому что хранить нечего.
+	// exec requires separate consent at install time and we do not need it;
+	// filesystem is not needed because there is nothing to store.
 	for _, unwanted := range []string{"fs", "filesystem", "exec", "events"} {
 		if _, ok := caps[unwanted]; ok {
 			t.Fatalf("манифест запрашивает %q, которого мы не используем", unwanted)
@@ -100,16 +101,16 @@ func TestManifestFieldsCoverAuthAndTrust(t *testing.T) {
 	if seen["password"]["type"] != "password" {
 		t.Fatalf("password type = %v", seen["password"]["type"])
 	}
-	// Доверие к серверу больше не поле формы: его помнит ядро, а спрашивает —
-	// диалогом. Поле, оставшееся в манифесте, снова просило бы у пользователя
-	// то, чего у него больше не спрашивают.
+	// Trust in the server is no longer a form field: the core remembers it,
+	// and asks for it with a dialog. A field left in the manifest would ask
+	// the user again for something they are no longer asked.
 	if _, ok := seen["serverFingerprint"]; ok {
 		t.Fatal("в манифесте осталось поле serverFingerprint — доверие переехало в ядро")
 	}
 }
 
-// connectProtocols и contributions обязаны сходиться: ядро отвергает
-// подключение по протоколу, не объявленному в capabilities.
+// connectProtocols and contributions must agree: the core rejects a
+// connection over a protocol not declared in capabilities.
 func TestContributedProtocolIsDeclaredInCapabilities(t *testing.T) {
 	m := loadManifest(t, "../../plugin.json")
 	declared := map[string]bool{}
@@ -132,9 +133,9 @@ func TestActivationEventMatchesProtocol(t *testing.T) {
 	}
 }
 
-// plugin.json и xqsp.json обязаны совпадать во всём, что описывает поведение:
-// расхождение означает, что установленный плагин ведёт себя не так, как обещал
-// каталог, из которого его поставили.
+// plugin.json and xqsp.json must match in everything that describes
+// behavior: a mismatch means the installed plugin behaves differently from
+// what the catalog it was installed from promised.
 func TestManifestsAgree(t *testing.T) {
 	p := loadManifest(t, "../../plugin.json")
 	x := loadManifest(t, "../../xqsp.json")
@@ -153,8 +154,8 @@ func TestManifestsAgree(t *testing.T) {
 	}
 }
 
-// Версия API в манифесте и в коде — одно и то же число в двух местах. Тест
-// существует, чтобы они не разъехались молча.
+// The API version in the manifest and in the code is the same number kept
+// in two places. The test exists so the two do not drift apart silently.
 func TestManifestAPIVersionMatchesCode(t *testing.T) {
 	m := loadManifest(t, "../../plugin.json")
 	got := m["requires"].(map[string]any)["pluginApi"]

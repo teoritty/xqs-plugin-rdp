@@ -1,22 +1,23 @@
-// ui/boot.js — монтирует ironrdp-web в embed-iframe (embedEntry: ui/rdp.html).
+// ui/boot.js — mounts ironrdp-web in the embed iframe (embedEntry:
+// ui/rdp.html).
 //
-// Вендоренный клиент: @devolutions/iron-remote-desktop-rdp 0.7.0,
-// см. ui/vendor/ironrdp/VERSION.
+// Vendored client: @devolutions/iron-remote-desktop-rdp 0.7.0,
+// see ui/vendor/ironrdp/VERSION.
 //
-// Роль этой страницы в модели угроз: она НЕДОВЕРЕННАЯ. Пароль сюда не попадает
-// и попасть не может — NLA целиком выполняет плагин, а браузер подключается к
-// уже аутентифицированному потоку. Всё, что здесь есть, — адрес туннеля и
-// заглушки вместо учётных данных.
+// This page's role in the threat model: it is UNTRUSTED. The password
+// never reaches it and cannot reach it — NLA is performed entirely by the
+// plugin, and the browser attaches to an already-authenticated stream.
+// All that is here is the tunnel address and placeholder credentials.
 //
-// Работа идёт через штатный веб-компонент <iron-remote-desktop>, а не через
-// низкоуровневый SessionBuilder. Это не стилистика: компонент несёт всю
-// обвязку ввода — мышь, колесо, клавиатуру со скан-кодами, залипающие
-// модификаторы, отпускание клавиш при потере фокуса. Собранная вручную
-// страница картинку показывала, но ввода не имела вовсе, а таблицу скан-кодов
-// пришлось бы писать заново рядом с уже существующей.
+// Work goes through the standard <iron-remote-desktop> web component, not
+// the low-level SessionBuilder. This is not a matter of style: the
+// component carries all the input plumbing — mouse, wheel, keyboard with
+// scan codes, sticky modifiers, key release on focus loss. A hand-built
+// page did show the picture but had no input at all, and the scan-code
+// table would have had to be rewritten next to an existing one.
 
 import { init, Backend, enableCredssp } from './vendor/ironrdp/iron-remote-desktop-rdp.js';
-// Импорт ради побочного эффекта: модуль регистрирует <iron-remote-desktop>.
+// Imported for its side effect: the module registers <iron-remote-desktop>.
 import './vendor/ironrdp/iron-remote-desktop.js';
 
 const statusEl = document.getElementById('status');
@@ -30,17 +31,17 @@ function setStatus(text, isError) {
 }
 
 /**
- * tunnelUrl выводится из собственного адреса страницы.
+ * tunnelUrl is derived from the page's own address.
  *
- * Хост грузит iframe ПО uiUrl, а uiUrl и tunnelUrl минтятся вместе из одного
- * токена и делят префикс /embed/s/<token>/. Значит адрес туннеля уже есть в
- * window.location, и отдельной передачи не требуется. Это же решение принято в
- * VNC-плагине (там оно записано как находка F-7: шаг «как iframe узнаёт
- * tunnelUrl» в документации ядра не описан явно).
+ * The host loads the iframe BY uiUrl, and uiUrl and tunnelUrl are minted
+ * together from a single token and share the /embed/s/<token>/ prefix. So
+ * the tunnel address is already in window.location, and no separate
+ * hand-off is needed (the "how does the iframe learn tunnelUrl" step is
+ * not described explicitly in the core documentation).
  *
- * Имя туннеля — "main": единственный, который мы регистрируем. Виртуальные
- * каналы RDP мультиплексируются внутри самого протокола, второй туннель не
- * нужен.
+ * The tunnel name is "main": the only one we register. RDP virtual
+ * channels are multiplexed inside the protocol itself, so a second
+ * tunnel is not needed.
  */
 function tunnelUrlFromLocation() {
   const marker = '/embed/s/';
@@ -58,13 +59,14 @@ function tunnelUrlFromLocation() {
   return `${scheme}//${window.location.host}${marker}${token}/tunnel/main`;
 }
 
-// Размер панели, о котором последним сообщил хост, и живой пульт компонента.
+// The panel size the host reported last, and the component's live control
+// surface.
 //
-// Слушатель сообщений ставится ДО подключения намеренно: хост присылает
-// embed.viewport сразу после монтирования панели, то есть раньше, чем
-// поднимется сессия. Пропустив это сообщение, мы запросили бы у сервера размер
-// по умолчанию, и первое, что увидел бы пользователь, — рабочий стол не того
-// разрешения, натянутый на панель.
+// The message listener is installed BEFORE connecting on purpose: the host
+// sends embed.viewport right after mounting the panel, i.e. before the
+// session comes up. Having missed that message, we would have asked the
+// server for the default size, and the first thing the user would see
+// would be a desktop of the wrong resolution, stretched over the panel.
 let viewport = null;
 let userInteraction = null;
 
@@ -76,12 +78,13 @@ function currentViewport() {
 }
 
 /**
- * clampDesktop приводит размер к тому, что RDP согласен считать разрешением.
+ * clampDesktop brings the size to one that RDP agrees to call a
+ * resolution.
  *
- * Чётность обязательна, а нижняя граница существует потому, что узкая панель
- * (свёрнутая вкладка, перетаскиваемый разделитель) иначе превратилась бы в
- * запрос вроде 40x10 — на такое сервер отвечает отказом, и вместо картинки
- * пользователь получил бы разорванную сессию.
+ * Evenness is required, and the lower bound exists because a narrow panel
+ * (collapsed tab, dragged splitter) would otherwise turn into a request
+ * like 40x10 — the server answers such a request with a refusal, and
+ * instead of a picture the user would get a torn session.
  */
 function clampDesktop(value) {
   const v = Math.floor(Number(value) || 0);
@@ -89,9 +92,9 @@ function clampDesktop(value) {
   return bounded - (bounded % 2);
 }
 
-// Хост общается со страницей через postMessage. Документированы ровно три
-// сообщения; всё остальное игнорируем молча, а не «на всякий случай
-// обрабатываем».
+// The host talks to the page through postMessage. Exactly three messages
+// are documented; everything else is ignored silently, not "handled just
+// in case".
 window.addEventListener('message', (event) => {
   const data = event.data;
   if (!data || data.source !== 'xquakshell-host') return;
@@ -102,8 +105,9 @@ window.addEventListener('message', (event) => {
       applyViewport();
       break;
     case 'embed.suspend':
-      // НЕ рвём WebSocket: это прямое требование документации ядра.
-      // Приостанавливается только отрисовка — соединение живёт.
+      // Do NOT tear down the WebSocket: this is a direct requirement of
+      // the core documentation. Only rendering is suspended — the
+      // connection stays alive.
       if (userInteraction) userInteraction.setVisibility(false);
       break;
     case 'embed.resume':
@@ -120,9 +124,9 @@ function applyViewport() {
   try {
     userInteraction.resize(width, height, scale);
   } catch (e) {
-    // Сервер может не поддерживать Display Control. Это не повод рвать сессию:
-    // разрешение просто останется тем, с которым подключились, а компонент
-    // отцентрирует картинку (flexcenter).
+    // The server may not support Display Control. That is no reason to
+    // drop the session: the resolution simply stays the one we connected
+    // with, and the component centers the picture (flexcenter).
     console.warn('resize отклонён сервером:', e);
   }
 }
@@ -132,14 +136,15 @@ async function main() {
 
   const tunnelUrl = tunnelUrlFromLocation();
 
-  // Элемент создаётся здесь, а не стоит в разметке. Статические импорты
-  // выполняются до тела модуля, поэтому элемент из разметки поднимается и
-  // рассылает ready раньше, чем мы успеваем подписаться, — подписка не
-  // срабатывала вовсе, и страница вечно висела на «Connecting…».
+  // The element is created here rather than sitting in the markup. Static
+  // imports run before the module body, so an element from the markup
+  // comes up and broadcasts ready before we can subscribe — the
+  // subscription never fired at all, and the page hung on
+  // "Connecting…" forever.
   const sessionEl = document.createElement('iron-remote-desktop');
-  // scale="real" — пиксель в пиксель: разрешение запрашивается по размеру
-  // панели, поэтому подгонять масштабом нечего. flexcenter центрирует
-  // картинку, если сервер менять разрешение отказался.
+  // scale="real" — pixel for pixel: the resolution is requested to match
+  // the panel size, so there is nothing to fit with scaling. flexcenter
+  // centers the picture if the server refused to change the resolution.
   sessionEl.setAttribute('scale', 'real');
   sessionEl.setAttribute('flexcenter', '');
   const ready = new Promise((resolve) => {
@@ -147,7 +152,8 @@ async function main() {
   });
   mountEl.appendChild(sessionEl);
 
-  // Присвоение module запускает инициализацию компонента и приводит к ready.
+  // Assigning module starts the component's initialization and leads to
+  // ready.
   sessionEl.module = Backend;
   userInteraction = await ready;
 
@@ -156,26 +162,25 @@ async function main() {
   const { width, height } = currentViewport();
   const config = userInteraction
     .configBuilder()
-    // Плагин игнорирует и адрес, и токен из RDCleanPath-запроса: адрес он
-    // берёт из session.connect.fields, а авторизацию уже сделал токен ядра в
-    // самом URL туннеля. Значения здесь — заглушки, и это не небрежность:
-    // доверять тому, что напишет недоверенная страница, нельзя.
+    // The plugin ignores both the address and the token from the
+    // RDCleanPath request: it takes the address from
+    // session.connect.fields, and authorization was already done by the
+    // core token in the tunnel URL itself. The values here are
+    // placeholders, and this is not sloppiness: whatever the untrusted
+    // page writes cannot be trusted.
     .withDestination('0.0.0.0:3389')
     .withProxyAddress(tunnelUrl)
     .withAuthToken('unused')
-    // Учётных данных у этой страницы нет и не будет. Поля обязательные, но
-    // ни в NLA, ни в логон они не попадут: NLA завершён плагином, а логон
-    // проходит делегированными TSCredentials.
+    // This page has no credentials and never will. The fields are
+    // mandatory but get into neither NLA nor the logon: NLA is completed
+    // by the plugin, and logon happens with delegated TSCredentials.
     .withUsername('-')
     .withPassword('-')
-    // Разрешение запрашивается по размеру панели: подогнать картинку
-    // масштабом — не то же самое, что показать её как есть.
+    // The resolution is requested to match the panel size: fitting the
+    // picture with scaling is not the same as showing it as is.
     .withDesktopSize({ width, height })
-    // Точка отсечения: браузер не запрашивает NLA и не пытается его вести.
-    // Отсюда следует и то, что клиент объявляет ТОЛЬКО SSL и отвергает ответ
-    // с любым другим протоколом. Поэтому плагин отвечает ему selected = SSL, а
-    // серверу правит одно поле в первом MCS-сообщении — см. internal/proxy/mcs.go.
-    // Снять этот флаг — значит сломать всю схему.
+    // Cutoff point: the browser does not request NLA. Dropping this flag
+    // breaks the whole scheme; see internal/proxy/mcs.go for why.
     .withExtension(enableCredssp(false))
     .build();
 
@@ -184,32 +189,34 @@ async function main() {
   const session = await userInteraction.connect(config);
   setStatus('');
 
-  // Видимость компонент сам не включает — это делает хост.
+  // The component does not enable visibility itself — the host does.
   //
-  // Не косметика: скрытое состояние вешает на обёртку pointer-events: none,
-  // то есть мышь до канваса не доходит вовсе. Проверено на стенде: класс
-  // hidden снимается ровно этим вызовом.
+  // Not cosmetics: the hidden state puts pointer-events: none on the
+  // wrapper, i.e. the mouse never reaches the canvas at all. Verified on
+  // the test stand: the hidden class is removed by exactly this call.
   userInteraction.setVisibility(true);
 
-  // Фокус — иначе клавиатура молчит до первого клика по панели. Пользователь,
-  // открывший вкладку и начавший печатать, вправе ожидать, что печатается.
+  // Focus — otherwise the keyboard stays silent until the first click on
+  // the panel. A user who opened the tab and started typing is entitled
+  // to expect that the typing goes through.
   focusSession(sessionEl);
 
   applyViewport();
 
-  // run() — активная фаза: именно в ней кадры декодируются и попадают на
-  // канвас. Без неё подключение завершается успешно, сервер шлёт обновления,
-  // а экран остаётся чёрным — connect() поднимает сессию, но не крутит её.
+  // run() is the active phase: it is where frames are decoded and reach
+  // the canvas. Without it the connection completes successfully, the
+  // server sends updates, and the screen stays black — connect() brings
+  // the session up but does not drive it.
   //
-  // Ждём здесь: возврат означает, что сессия закончилась, и пользователю
-  // нужно сказать почему.
+  // We wait here: a return means the session has ended, and the user
+  // needs to be told why.
   const termination = await session.run();
   setStatus(`Session ended: ${termination.reason()}`);
 }
 
-// focusSession отдаёт фокус компоненту и возвращает его после переключения
-// вкладок: сессия, потерявшая фокус, перестаёт принимать клавиатуру, а внешне
-// выглядит рабочей.
+// focusSession gives the component focus and takes it back after tab
+// switches: a session that lost focus stops accepting the keyboard while
+// still looking usable.
 function focusSession(el) {
   el.focus();
   window.addEventListener('focus', () => el.focus());
@@ -217,14 +224,15 @@ function focusSession(el) {
 }
 
 main().catch((e) => {
-  // IronError несёт backtrace() с настоящей причиной, kind() и, для
-  // RDCleanPath, подробности. Показать их важнее, чем скрыть: без них
-  // пользователь видит пустой экран и ничего больше.
+  // IronError carries backtrace() with the real cause, kind() and, for
+  // RDCleanPath, details. Showing them matters more than hiding them:
+  // without them the user sees an empty screen and nothing else.
   //
-  // backtrace() здесь первый и обязательный. String(e) на IronError даёт
-  // «[object Object]» — ровно это и было показано, когда клиент отвергал
-  // ответ прокси, и причина («client advertised SSL, but server selected
-  // HYBRID») стоила отдельного стенда, чтобы её увидеть.
+  // backtrace() comes first here and is mandatory. String(e) on an
+  // IronError gives "[object Object]" — that is exactly what was shown
+  // when the client rejected the proxy's response, and the cause
+  // ("client advertised SSL, but server selected HYBRID") took a
+  // separate test stand to uncover.
   console.error(e);
   setStatus(describeError(e), true);
 });
@@ -234,12 +242,12 @@ function describeError(e) {
   try {
     if (e && typeof e.backtrace === 'function') parts.push(e.backtrace());
   } catch (_) {
-    // Не IronError — берём то, что есть, ниже.
+    // Not an IronError — take what there is, further below.
   }
   try {
     if (e && typeof e.kind === 'function') parts.push(`kind=${e.kind()}`);
   } catch (_) {
-    // То же самое.
+    // Same here.
   }
   if (parts.length === 0) {
     parts.push(e && e.message ? e.message : String(e));

@@ -14,33 +14,34 @@ import (
 	"xqs-plugin-rdp/internal/transport"
 )
 
-// Таймауты вызовов хоста. Разные, потому что разное и делают: channel.open
-// ждёт дозвона до цели, остальные — только записи в очередь.
+// Host call timeouts. They differ because the calls do different things:
+// channel.open waits for the dial to the target, the rest only for a queue
+// write.
 const (
 	rpcTimeout         = 5 * time.Second
 	channelOpenTimeout = 10 * time.Second
 )
 
-// tunnelID — единственный туннель, который мы регистрируем.
+// tunnelID — the only tunnel we register.
 //
-// Не шесть, как советует plugin-api.md для RDP: виртуальные каналы RDP
-// мультиплексируются внутри самого протокола, и наружу это одно соединение.
+// Not six as plugin-api.md suggests for RDP: RDP virtual channels are
+// multiplexed inside the protocol itself, so outward this is one connection.
 const tunnelID = "main"
 
-// Host — то, что сессии нужно от шины.
+// Host — what a session needs from the bus.
 type Host interface {
 	Call(ctx context.Context, method string, params, result any) error
 	Notify(method string, params any) error
 }
 
-// Channels — то, что сессии нужно от транспорта.
+// Channels — what a session needs from the transport.
 type Channels interface {
 	Open(ctx context.Context, purpose transport.Purpose, sessionID, hint string) (*transport.Conn, error)
 	CloseAll()
 }
 
-// Manager ведёт одну сессию: при isolation per-session процесс обслуживает
-// ровно её.
+// Manager drives one session: under isolation per-session the process serves
+// exactly that session.
 type Manager struct {
 	host     Host
 	channels Channels
@@ -60,7 +61,7 @@ func NewManager(host Host, channels Channels) *Manager {
 	return &Manager{host: host, channels: channels}
 }
 
-// Register вешает обработчики сессии на диспетчер.
+// Register hangs the session handlers on the dispatcher.
 func (m *Manager) Register(d *ipc.Dispatcher) {
 	d.Handle("session.connect", m.onConnect)
 	d.Handle("session.disconnect", m.onDisconnect)
@@ -70,11 +71,11 @@ func (m *Manager) Register(d *ipc.Dispatcher) {
 	d.Handle("session.embedViewport", m.onEmbedViewport)
 }
 
-// onConnect отвечает НЕМЕДЛЕННО и всю работу уносит в горутину.
+// onConnect answers IMMEDIATELY and moves all the work into a goroutine.
 //
-// Это не оптимизация: session.connect — синхронный RPC с таймаутом 5 секунд, а
-// дозвон, TLS и три сообщения NTLM его легко перекрывают. Ответить после работы
-// значит гарантированно не ответить вовремя.
+// This is not an optimization: session.connect is a synchronous RPC with a
+// 5-second timeout, and the dial, TLS and three NTLM messages easily exceed
+// it. Answering only after the work would guarantee missing the deadline.
 func (m *Manager) onConnect(req ipc.Request) (any, *ipc.Error) {
 	parsed, err := parseConnect(req.Params)
 	if err != nil {
@@ -86,9 +87,9 @@ func (m *Manager) onConnect(req ipc.Request) (any, *ipc.Error) {
 
 	m.mu.Lock()
 	if m.active != nil {
-		// Crash-recovery присылает session.connect повторно. Старое состояние
-		// не переиспользуется: токен отозван, каналы закрыты, и притворяться,
-		// что что-то из этого ещё живо, — прямой путь к сессии-призраку.
+		// Crash-recovery sends session.connect again. Old state is not reused:
+		// the token is revoked, the channels are closed, and pretending any of
+		// it is still alive is a direct path to a ghost session.
 		m.mu.Unlock()
 		m.teardown()
 		m.mu.Lock()
@@ -100,17 +101,18 @@ func (m *Manager) onConnect(req ipc.Request) (any, *ipc.Error) {
 	return map[string]bool{"accepted": true}, nil
 }
 
-// run проводит подключение целиком. Всё, что здесь возвращает ошибку, уходит
-// пользователю через updateState — иначе вкладка останется в connecting
-// навсегда.
+// run carries the whole connection through. Anything that returns an error
+// here reaches the user through updateState — otherwise the tab would stay
+// in connecting forever.
 func (m *Manager) run(ctx context.Context, a *active, parsed request) {
 	defer close(a.done)
-	// Пароль не переживает эту функцию ни на одном пути выхода.
+	// The password survives no exit path out of this function.
 	defer zeroCredentials(&parsed.target.Credentials)
 	defer func() {
 		if rec := recover(); rec != nil {
-			// Паника в горутине не видна ядру как ошибка сессии: без этого
-			// вкладка зависла бы в connecting навсегда.
+			// A panic in a goroutine is not visible to the core as a
+			// session error: without this the tab would hang in
+			// connecting forever.
 			slog.Error("session: паника при подключении", "panic", fmt.Sprint(rec))
 			m.fail(a.id, errors.New("внутренняя ошибка плагина"))
 		}
@@ -118,15 +120,15 @@ func (m *Manager) run(ctx context.Context, a *active, parsed request) {
 
 	if err := m.connect(ctx, a, parsed); err != nil {
 		if ctx.Err() != nil {
-			// Сессию закрыл пользователь — это не сбой.
+			// The user closed the session — this is not a failure.
 			slog.Debug("session: подключение отменено", "sessionId", a.id)
 			return
 		}
 		if errors.Is(err, proxy.ErrPeerNotTrusted) {
-			// Ядро уже спросило пользователя и перевело сессию в ожидание
-			// решения. Сообщить здесь об ошибке значило бы затереть заданный
-			// вопрос ответом «не удалось» — и вопрос исчез бы с экрана
-			// раньше, чем на него ответили.
+			// The core has already asked the user and moved the session
+			// into awaiting-decision state. Reporting an error here would
+			// overwrite the asked question with a "failed" answer — and
+			// the question would leave the screen before it was answered.
 			slog.Info("session: ждём решения пользователя о доверии", "sessionId", a.id)
 			return
 		}
@@ -137,39 +139,40 @@ func (m *Manager) run(ctx context.Context, a *active, parsed request) {
 }
 
 func (m *Manager) connect(ctx context.Context, a *active, parsed request) error {
-	// 1. Регистрация embed. Обязательна и первична: токен минтится здесь, и
-	// при crash-recovery он новый — старый отозван.
+	// 1. Embed registration. Mandatory and first: the token is minted
+	// here, and on crash-recovery it is new — the old one is revoked.
 	if err := m.registerEmbed(ctx, a.id); err != nil {
 		return err
 	}
 
-	// 2. Канал к браузеру. hint — идентификатор туннеля.
+	// 2. Channel to the browser. hint — the tunnel identifier.
 	browser, err := m.openChannel(ctx, transport.PurposeEmbedStream, a.id, tunnelID)
 	if err != nil {
 		return err
 	}
-	// 3. Канал к серверу. hint — «хост:порт»; дозванивается хост, не мы.
+	// 3. Channel to the server. hint — "host:port"; the host dials, not us.
 	server, err := m.openChannel(ctx, transport.PurposeTCPRelay, a.id, parsed.target.Address)
 	if err != nil {
 		return err
 	}
 
-	// 4. Рукопожатие. Здесь и только здесь живёт пароль.
+	// 4. The handshake. The password lives here and only here.
 	//
-	// Проверка доверия подставляется здесь, а не при разборе параметров: она
-	// обращается к ядру, а значит нужна шина и идентификатор сессии.
+	// The trust check is substituted here, not at parameter parsing: it
+	// talks to the core, so it needs the bus and the session ID.
 	parsed.target.VerifyPeer = func(vctx context.Context, material []byte) (bool, error) {
 		return m.verifyPeer(vctx, a.id, parsed.target.Address, material)
 	}
 	serverTLS, err := proxy.Handshake(ctx, browser, server, parsed.target)
 	if err != nil {
-		// Браузеру надо сказать, что не вышло: иначе он ждёт ответа, которого
-		// не будет, и пользователь видит пустой экран вместо причины.
+		// The browser must be told that things failed: otherwise it waits
+		// for an answer that will never come, and the user sees a blank
+		// screen instead of a reason.
 		proxy.ReportError(browser)
 		return err
 	}
 
-	// 5. Готово. С этого момента поток не разбирается.
+	// 5. Done. From this point the stream is not parsed.
 	if err := m.updateState(ctx, a.id, "ready", ""); err != nil {
 		return err
 	}
@@ -181,7 +184,8 @@ func (m *Manager) connect(ctx context.Context, a *active, parsed request) error 
 	if err := relay.Pump(browser, serverTLS); err != nil {
 		return err
 	}
-	// Поток закончился штатно: сервер закрыл соединение или пользователь ушёл.
+	// The stream ended normally: the server closed the connection or the
+	// user left.
 	m.disconnected(a.id)
 	return nil
 }
@@ -193,8 +197,9 @@ type registerEmbedParams struct {
 }
 
 func (m *Manager) registerEmbed(ctx context.Context, sessionID string) error {
-	// Результат (токен и URL) нам не нужен: хост сам отдаёт их фронтенду, а
-	// страница выводит адрес туннеля из собственного location.
+	// We do not need the result (token and URL): the host hands them to the
+	// frontend itself, and the page derives the tunnel address from its own
+	// location.
 	err := m.call(ctx, rpcTimeout, "session.registerEmbed", registerEmbedParams{
 		SessionID: sessionID,
 		UIEntry:   "ui/rdp.html",
@@ -224,8 +229,8 @@ func (m *Manager) updateState(ctx context.Context, sessionID, state, errText str
 	return nil
 }
 
-// fail сообщает пользователю причину. Контекст здесь свой: тот, что был у
-// подключения, уже отменён, а сказать всё равно надо.
+// fail reports the reason to the user. The context here is our own: the one
+// the connection had is already cancelled, but it still has to be said.
 func (m *Manager) fail(sessionID string, cause error) {
 	ctx, cancel := context.WithTimeout(context.Background(), rpcTimeout)
 	defer cancel()
@@ -247,8 +252,8 @@ func (m *Manager) onDisconnect(ipc.Request) (any, *ipc.Error) {
 	return nil, nil
 }
 
-// teardown сворачивает сессию. Идемпотентен: ядро закрывает каналы само, и
-// прийти сюда дважды — обычное дело.
+// teardown folds the session away. Idempotent: the core closes the channels
+// itself, and arriving here twice is normal.
 func (m *Manager) teardown() {
 	m.mu.Lock()
 	a := m.active
@@ -268,8 +273,9 @@ func (m *Manager) teardown() {
 	}
 }
 
-// Backpressure от браузера приводит в действие связку окон: перестаём выдавать
-// кредиты каналу к серверу, и давление доходит до самого сервера.
+// Backpressure from the browser sets the window coupling in motion: we stop
+// issuing credits to the server channel, and the pressure reaches the
+// server itself.
 func (m *Manager) onBackpressure(ipc.Request) (any, *ipc.Error) {
 	m.mu.Lock()
 	c := m.coupling
@@ -290,16 +296,18 @@ func (m *Manager) onResume(ipc.Request) (any, *ipc.Error) {
 	return nil, nil
 }
 
-// Уход фокуса НЕ рвёт соединение — это прямое требование документации ядра.
-// Отрисовку приостанавливает сама страница по embed.suspend от хоста.
+// Losing focus does NOT tear the connection down — this is a direct
+// requirement of the core's documentation. The page itself pauses drawing on
+// embed.suspend from the host.
 func (m *Manager) onEmbedActivity(ipc.Request) (any, *ipc.Error) { return nil, nil }
 
-// Размер вьюпорта страница получает от хоста напрямую через postMessage и сама
-// вызывает resize у клиента. Дублировать это здесь нечем: плагин после точки
-// отсечения поток не разбирает.
+// The page gets the viewport size from the host directly over postMessage
+// and calls resize on the client itself. There is nothing to duplicate here:
+// past the cutoff point the plugin does not parse the stream.
 func (m *Manager) onEmbedViewport(ipc.Request) (any, *ipc.Error) { return nil, nil }
 
-// Done позволяет дождаться завершения сессии. Нужен композиционному корню.
+// Done allows waiting for the session to finish. Needed by the composition
+// root.
 func (m *Manager) Done() <-chan struct{} {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -309,11 +317,11 @@ func (m *Manager) Done() <-chan struct{} {
 	return m.active.done
 }
 
-// call — синхронный вызов хоста с собственным сроком.
+// call — a synchronous host call with its own deadline.
 //
-// Обёртка существует ради defer cancel: раздавать контексты со сроком без
-// отмены значит копить таймеры на каждую сессию, а забыть cancel в одном из
-// пяти мест вызова — вопрос времени.
+// The wrapper exists for the defer cancel: handing out contexts with a
+// deadline but no cancel means accumulating timers per session, and
+// forgetting cancel at one of five call sites is a matter of time.
 func (m *Manager) openChannel(parent context.Context, purpose transport.Purpose, sessionID, hint string) (*transport.Conn, error) {
 	ctx, cancel := context.WithTimeout(parent, channelOpenTimeout)
 	defer cancel()

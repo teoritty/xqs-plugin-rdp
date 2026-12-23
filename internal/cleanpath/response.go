@@ -5,14 +5,14 @@ import (
 	"fmt"
 )
 
-// BuildResponse собирает ответ прокси: Connection Confirm, цепочка
-// сертификатов сервера и его разрешённый адрес.
+// BuildResponse builds the proxy's answer: the Connection Confirm, the
+// server's certificate chain and its resolved address.
 //
-// Цепочка отдаётся для диагностики, а не для защиты. При selected = SSL клиент
-// её не использует: привязка к открытому ключу нужна только для CredSSP,
-// которого на плече «браузер ↔ плагин» нет (проверено в фазе 0a — стаб отдавал
-// сертификат-пустышку, и клиент не возражал). Проверка подлинности сервера
-// целиком лежит на плагине, см. internal/trust.
+// The chain is returned for diagnostics, not for protection. With
+// selected = SSL the client does not use it: public-key binding matters only
+// for CredSSP, which does not exist on the browser ↔ plugin leg (verified
+// against a live client: it did not notice a placeholder certificate).
+// Server authentication is entirely the plugin's job — see internal/trust.
 func BuildResponse(x224 []byte, certChain [][]byte, serverAddr string) ([]byte, error) {
 	out, err := asn1.Marshal(responsePDU{
 		Version:    Version,
@@ -26,8 +26,8 @@ func BuildResponse(x224 []byte, certChain [][]byte, serverAddr string) ([]byte, 
 	return out, nil
 }
 
-// BuildError собирает ответ с ошибкой — единственный способ объяснить браузеру,
-// почему подключение не состоялось. Без него он покажет таймаут.
+// BuildError builds an error response — the only way to tell the browser why
+// the connection failed. Without it the browser just shows a timeout.
 func BuildError(code int) ([]byte, error) {
 	out, err := asn1.Marshal(errPDU{
 		Version: Version,
@@ -39,9 +39,9 @@ func BuildError(code int) ([]byte, error) {
 	return out, nil
 }
 
-// Response — разобранный ответ. Плагин ответы не принимает (он их только
-// отправляет), поэтому разбор существует ради тестов: без него нечем проверить,
-// что собранное нами вообще читается.
+// Response is a parsed response. The plugin never receives responses (it only
+// sends them), so parsing exists for tests: without it there is no way to
+// check that what we build is actually readable.
 type Response struct {
 	Version    int
 	X224       []byte
@@ -49,7 +49,7 @@ type Response struct {
 	ServerAddr string
 }
 
-// ParseResponseForTest разбирает собранный нами ответ.
+// ParseResponseForTest parses a response we ourselves built.
 func ParseResponseForTest(b []byte) (Response, error) {
 	var p responsePDU
 	rest, err := asn1.Unmarshal(b, &p)

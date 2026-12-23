@@ -22,8 +22,8 @@ func TestSendWindowSpendsInitialCredit(t *testing.T) {
 	}
 }
 
-// Отправка сверх выданного кредита убивает процесс на стороне ядра, поэтому
-// на нуле отправитель обязан ЖДАТЬ, а не проскакивать.
+// Sending beyond granted credit kills the process on the core's side, so at
+// zero the sender MUST wait, not slip through.
 func TestSendWindowBlocksAtZeroAndWakesOnGrant(t *testing.T) {
 	w := transport.NewSendWindow(1)
 	if err := w.Acquire(context.Background()); err != nil {
@@ -53,8 +53,8 @@ func TestSendWindowBlocksAtZeroAndWakesOnGrant(t *testing.T) {
 	}
 }
 
-// Отмена контекста обязана будить ожидающего: иначе закрытие сессии повисает
-// на отправителе, который ждёт кредита, которого уже никто не выдаст.
+// Context cancellation must wake the waiter: otherwise closing a session hangs
+// on a sender waiting for credit that nobody will grant anymore.
 func TestSendWindowRespectsContextCancellation(t *testing.T) {
 	w := transport.NewSendWindow(0)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -123,13 +123,13 @@ func TestSendWindowIsSafeUnderConcurrency(t *testing.T) {
 	}
 }
 
-// Приёмная половина. Она интереснее исходящей: удержание грантов — наш
-// единственный рычаг давления на источник.
+// The inbound half. More interesting than the outbound one: holding grants
+// back is our only lever of pressure on the source.
 func TestRecvWindowGrantsAsDataIsConsumed(t *testing.T) {
 	var granted []int
 	r := transport.NewRecvWindow(8, func(n int) { granted = append(granted, n) })
 
-	// Пока ничего не потреблено, гранты не выдаются.
+	// Until something is consumed, no grants go out.
 	if len(granted) != 0 {
 		t.Fatalf("гранты выданы до потребления: %v", granted)
 	}
@@ -145,9 +145,9 @@ func TestRecvWindowGrantsAsDataIsConsumed(t *testing.T) {
 	}
 }
 
-// Ключевое свойство для связки окон: пока гранты удержаны, они НЕ уходят
-// хосту, и источник останавливается. Это то, чем tcp-relay регулируется по
-// состоянию embed-stream.
+// The key property for the window coupling: while grants are held they do NOT
+// reach the host, and the source stops. This is how tcp-relay is regulated by
+// the state of embed-stream.
 func TestRecvWindowHoldSuppressesGrantsAndReleaseFlushesThem(t *testing.T) {
 	var granted []int
 	r := transport.NewRecvWindow(8, func(n int) { granted = append(granted, n) })
@@ -170,8 +170,8 @@ func TestRecvWindowHoldSuppressesGrantsAndReleaseFlushesThem(t *testing.T) {
 	}
 }
 
-// Удержание идемпотентно и вложенно: связка может удерживать окно из
-// нескольких мест, и одно освобождение не должно отпускать давление целиком.
+// Holding is idempotent and nested: the coupling may hold the window from
+// several places, and one release must not drop all of the pressure.
 func TestRecvWindowHoldIsNested(t *testing.T) {
 	var granted []int
 	r := transport.NewRecvWindow(8, func(n int) { granted = append(granted, n) })
@@ -189,8 +189,8 @@ func TestRecvWindowHoldIsNested(t *testing.T) {
 	}
 }
 
-// Лишнее освобождение — дефект вызывающего, и он не должен превращаться в
-// «удержание ушло в минус», из-за которого окно потом не удержится вовсе.
+// A superfluous release is a caller defect, and it must not turn into "the
+// hold went negative", after which the window would never hold again.
 func TestRecvWindowExtraReleaseDoesNotUnderflow(t *testing.T) {
 	var granted []int
 	r := transport.NewRecvWindow(8, func(n int) { granted = append(granted, n) })
@@ -204,9 +204,9 @@ func TestRecvWindowExtraReleaseDoesNotUnderflow(t *testing.T) {
 	}
 }
 
-// Held — то, по чему связка окон принимает решения, а Capacity — то, с чем она
-// сравнивает остаток. Обе обязаны говорить правду, иначе давление будет
-// прикладываться не тогда, когда нужно.
+// Held is what the coupling decides on, and Capacity is what it compares the
+// remainder against. Both must tell the truth, or pressure gets applied at the
+// wrong time.
 func TestRecvWindowReportsHoldStateAndCapacity(t *testing.T) {
 	r := transport.NewRecvWindow(8, func(int) {})
 	if r.Capacity() != 8 {
@@ -225,8 +225,8 @@ func TestRecvWindowReportsHoldStateAndCapacity(t *testing.T) {
 	}
 }
 
-// Окно без получателя грантов не должно падать: так его удобно использовать в
-// тестах и в путях, где подтверждать некому.
+// A window with no grant recipient must not crash: that makes it convenient in
+// tests and on paths where there is nobody to acknowledge to.
 func TestRecvWindowToleratesNilGrantFunc(t *testing.T) {
 	r := transport.NewRecvWindow(4, nil)
 	r.Consumed(2)

@@ -6,18 +6,19 @@ import (
 	"io"
 )
 
-// MaxPDU — потолок одного X.224 PDU.
+// MaxPDU is the ceiling for a single X.224 PDU.
 //
-// Длина приходит от стороны, с которой мы ещё не аутентифицированы. TPKT
-// позволяет до 65535 байт, но рукопожатие RDP укладывается в единицы сотен, и
-// незачем разрешать больше того, что бывает.
+// The length comes from a side we have not authenticated with yet. TPKT
+// allows up to 65535 bytes, but an RDP handshake fits in low hundreds, and
+// there is no reason to permit more than what actually occurs.
 const MaxPDU = 4096
 
-// ReadPDU читает ровно один TPKT-пакет.
+// ReadPDU reads exactly one TPKT packet.
 //
-// Читать «сколько дадут» нельзя: за Connection Confirm в том же потоке сразу
-// идёт TLS ClientHello, и лишний прочитанный байт увёл бы его из рук
-// crypto/tls — а проявилось бы это как необъяснимый сбой рукопожатия.
+// Reading "as much as is given" is not allowed: right after the Connection
+// Confirm in the same stream comes the TLS ClientHello, and one extra byte
+// read would take it out of crypto/tls's hands — showing up as an
+// unexplained handshake failure.
 func ReadPDU(r io.Reader) ([]byte, error) {
 	var header [tpktHeaderLen]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {

@@ -8,41 +8,42 @@ import (
 	"fmt"
 )
 
-// Версии CredSSP.
+// CredSSP versions.
 //
-// Начиная с версии 5 привязка к открытому ключу считается через хеш с
-// клиентским nonce — это исправление CVE-2018-0886, из-за которого прежняя
-// схема позволяла переиспользовать перехваченный обмен. Мы объявляем 6 и
-// требуем от сервера не меньше 5.
+// Since version 5 the public-key binding is computed as a hash with a client
+// nonce — the fix for CVE-2018-0886, whose previous scheme allowed a captured
+// exchange to be reused. We announce 6 and require at least 5 from the server.
 const (
-	// Version — что объявляем мы.
+	// Version — what we announce.
 	Version = 6
-	// MinServerVersion — ниже этого сервер считается непропатченным.
+	// MinServerVersion — below this the server counts as unpatched.
 	//
-	// Отказ здесь сознательный. Поддержать старую схему технически несложно, но
-	// это означало бы молча соглашаться на известную уязвимость ради серверов,
-	// не обновлявшихся с 2018 года. Пользователь просил защищённое соединение.
+	// Refusing here is deliberate. Supporting the old scheme is technically
+	// easy, but it would mean silently accepting a known vulnerability for
+	// servers that have not been updated since 2018. The user asked for a
+	// secure connection.
 	MinServerVersion = 5
-	// NonceLen — длина клиентского nonce (MS-CSSP 3.1.5).
+	// NonceLen — client nonce length (MS-CSSP 3.1.5).
 	NonceLen = 32
 )
 
-// Магические строки привязки (MS-CSSP 3.1.5). Завершающий нулевой байт входит
-// в хешируемые данные — без него сойдётся всё, кроме результата.
+// Binding magic strings (MS-CSSP 3.1.5). The trailing NUL byte is part of the
+// hashed data — without it everything matches except the result.
 var (
 	clientToServerMagic = []byte("CredSSP Client-To-Server Binding Hash\x00")
 	serverToClientMagic = []byte("CredSSP Server-To-Client Binding Hash\x00")
 )
 
-// ErrServerTooOld — сервер объявил версию CredSSP без исправления CVE-2018-0886.
+// ErrServerTooOld — the server announced a CredSSP version without the
+// CVE-2018-0886 fix.
 var ErrServerTooOld = errors.New("credssp: сервер объявил версию CredSSP ниже 5 (без исправления CVE-2018-0886)")
 
-// ErrPubKeyMismatch — сервер не подтвердил владение ключом, к которому мы
-// привязались. Это либо перехват, либо расхождение реализаций; в обоих случаях
-// продолжать нельзя.
+// ErrPubKeyMismatch — the server did not prove it holds the key we bound to.
+// That is either an interception or a divergence between implementations; in
+// both cases continuing is not allowed.
 var ErrPubKeyMismatch = errors.New("credssp: сервер не подтвердил привязку к своему открытому ключу")
 
-// NewNonce возвращает клиентский nonce.
+// NewNonce returns the client nonce.
 func NewNonce() ([]byte, error) {
 	n := make([]byte, NonceLen)
 	if _, err := rand.Read(n); err != nil {
@@ -51,7 +52,7 @@ func NewNonce() ([]byte, error) {
 	return n, nil
 }
 
-// CheckServerVersion проверяет объявленную сервером версию.
+// CheckServerVersion checks the version the server announced.
 func CheckServerVersion(v int) error {
 	if v < MinServerVersion {
 		return fmt.Errorf("%w: объявлена версия %d", ErrServerTooOld, v)
@@ -59,15 +60,16 @@ func CheckServerVersion(v int) error {
 	return nil
 }
 
-// ClientServerHash считает значение, которое клиент кладёт в pubKeyAuth.
+// ClientServerHash computes the value the client puts in pubKeyAuth.
 //
-// pubKey — содержимое BIT STRING из SubjectPublicKeyInfo сертификата сервера
-// (trust.SubjectPublicKey). Не SPKI целиком: материал задаёт сервер, а не мы.
+// pubKey is the BIT STRING contents from the server certificate's
+// SubjectPublicKeyInfo (trust.SubjectPublicKey). Not the whole SPKI: the
+// material is defined by the server, not by us.
 func ClientServerHash(nonce, pubKey []byte) []byte {
 	return bindingHash(clientToServerMagic, nonce, pubKey)
 }
 
-// ServerClientHash считает значение, которое обязан вернуть сервер.
+// ServerClientHash computes the value the server is obliged to return.
 func ServerClientHash(nonce, pubKey []byte) []byte {
 	return bindingHash(serverToClientMagic, nonce, pubKey)
 }
@@ -80,11 +82,11 @@ func bindingHash(magic, nonce, pubKey []byte) []byte {
 	return h.Sum(nil)
 }
 
-// VerifyServerHash сверяет то, что вернул сервер, с тем, что он обязан был
-// вернуть.
+// VerifyServerHash compares what the server returned with what it was obliged
+// to return.
 //
-// Сравнение постоянного времени: значение выводится из секрета сессии NTLM, и
-// утечка времени сравнения — это утечка о секрете.
+// The comparison is constant-time: the value is derived from the NTLM session
+// secret, and a timing leak in the comparison is a leak about that secret.
 func VerifyServerHash(got, nonce, pubKey []byte) error {
 	want := ServerClientHash(nonce, pubKey)
 	if subtle.ConstantTimeCompare(got, want) != 1 {

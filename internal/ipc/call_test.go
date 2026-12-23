@@ -12,8 +12,8 @@ import (
 	"xqs-plugin-rdp/internal/ipc"
 )
 
-// hostPipe изображает хост: читает наши фреймы и отвечает на них по правилу,
-// которое задаёт тест.
+// hostPipe stands in for the host: it reads our frames and answers them
+// according to a rule the test supplies.
 type hostPipe struct {
 	toPlugin   *io.PipeReader
 	toPluginW  *io.PipeWriter
@@ -27,7 +27,7 @@ func newHostPipe() *hostPipe {
 	return &hostPipe{toPlugin: tr, toPluginW: tw, fromPlugin: fw, fromRead: fr}
 }
 
-// serveOnce читает один запрос плагина и отвечает на него.
+// serveOnce reads one plugin request and answers it.
 func (h *hostPipe) serveOnce(t *testing.T, reply func(id json.RawMessage, method string) ipc.Response) {
 	t.Helper()
 	f, err := ipc.ReadFrame(h.fromRead)
@@ -71,8 +71,8 @@ func TestCallReturnsResult(t *testing.T) {
 	}
 }
 
-// Ошибка хоста обязана доходить целиком: код -32001 (отказ capability) и
-// -32003 (лимит) означают разное и лечатся по-разному.
+// The host's error must arrive whole: code -32001 (capability denied) and
+// -32003 (limit) mean different things and are fixed differently.
 func TestCallSurfacesHostError(t *testing.T) {
 	h := newHostPipe()
 	d := ipc.NewDispatcher(h.fromPlugin)
@@ -99,13 +99,13 @@ func TestCallSurfacesHostError(t *testing.T) {
 	}
 }
 
-// Без таймаута молчащий хост подвесил бы вкладку навсегда в состоянии
-// connecting: пользователь увидел бы не ошибку, а вечное ожидание.
+// Without a timeout a silent host would hang the tab in the connecting state
+// forever: the user would see not an error but an eternal wait.
 func TestCallRespectsContextDeadline(t *testing.T) {
 	h := newHostPipe()
 	d := ipc.NewDispatcher(h.fromPlugin)
 	go func() { _ = d.Serve(h.toPlugin) }()
-	// Хост читает запрос и не отвечает.
+	// The host reads the request and never answers.
 	go func() { _, _ = ipc.ReadFrame(h.fromRead) }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
@@ -116,15 +116,15 @@ func TestCallRespectsContextDeadline(t *testing.T) {
 	}
 }
 
-// Ответы обязаны сопоставляться по id, а не по порядку прихода: хост вправе
-// отвечать не в том порядке, в каком его спрашивали.
+// Replies must be matched by id, not by arrival order: the host is free to
+// answer in an order other than the one it was asked in.
 func TestCallsAreMatchedByIDNotByOrder(t *testing.T) {
 	h := newHostPipe()
 	d := ipc.NewDispatcher(h.fromPlugin)
 	go func() { _ = d.Serve(h.toPlugin) }()
 
 	go func() {
-		// Собираем два запроса, отвечаем в обратном порядке.
+		// Collect two requests, answer in reverse order.
 		var ids []json.RawMessage
 		var methods []string
 		for i := 0; i < 2; i++ {
@@ -204,8 +204,8 @@ func TestSendChannelFrameWritesBinaryFrame(t *testing.T) {
 	}
 }
 
-// Ответ на неизвестный id не должен ронять диспетчер: он мог прийти после
-// того, как мы сдались по таймауту.
+// A reply to an unknown id must not bring the dispatcher down: it may have
+// arrived after we gave up on a timeout.
 func TestUnknownResponseIsIgnored(t *testing.T) {
 	h := newHostPipe()
 	d := ipc.NewDispatcher(h.fromPlugin)
@@ -232,10 +232,11 @@ func TestUnknownResponseIsIgnored(t *testing.T) {
 	}
 }
 
-// Вид фрейма — часть протокола, а не деталь оформления. Кредит, ушедший как
-// данные канала, доезжает до другого конца мусором в потоке: браузер закрывает
-// соединение, RDP-сервер обрывает его как нарушение. Проверяется именно байт
-// kind, потому что перепутать эти два метода легко, а заметить — нет.
+// The frame kind is part of the protocol, not a presentation detail. A credit
+// sent as channel data reaches the other end as garbage in the stream: the
+// browser closes the connection, the RDP server drops it as a violation. The
+// kind byte itself is what gets checked, because confusing these two methods
+// is easy but noticing it is not.
 func TestSendersUseTheirOwnFrameKinds(t *testing.T) {
 	cases := []struct {
 		name string

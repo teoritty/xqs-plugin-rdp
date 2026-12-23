@@ -2,7 +2,7 @@ package ipc
 
 import "encoding/json"
 
-// Коды ошибок JSON-RPC 2.0.
+// JSON-RPC 2.0 error codes.
 const (
 	CodeParse          = -32700
 	CodeInvalidRequest = -32600
@@ -13,7 +13,7 @@ const (
 
 const jsonRPCVersion = "2.0"
 
-// Request — входящий вызов или нотификация от хоста.
+// Request is an incoming call or notification from the host.
 type Request struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -21,31 +21,33 @@ type Request struct {
 	Params  json.RawMessage `json:"params,omitempty"`
 }
 
-// IsNotification: запрос без id ответа не требует. Ответ на нотификацию —
-// протокольная ошибка на нашей стороне, а не безобидная избыточность.
+// IsNotification: a request without id requires no reply. Answering a
+// notification is a protocol error on our side, not harmless redundancy.
 func (r Request) IsNotification() bool { return len(r.ID) == 0 }
 
-// Error — объект ошибки JSON-RPC.
+// Error is a JSON-RPC error object.
 type Error struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 	Data    any    `json:"data,omitempty"`
 }
 
-// Response — ответ на запрос. Ровно одно из полей Result и Error попадает в
-// вывод; какое именно, решает наличие Error.
+// Response is a reply to a request. Exactly one of the Result and Error
+// fields reaches the output; the presence of Error decides which.
 type Response struct {
-	// ID сохраняется байт в байт: JSON-RPC разрешает и число, и строку, и
-	// подмена типа сломала бы сопоставление ответа с запросом у хоста.
+	// ID is kept byte for byte: JSON-RPC allows both a number and a string,
+	// and swapping the type would break the host's response-to-request
+	// matching.
 	ID     json.RawMessage
 	Result any
 	Error  *Error
 }
 
-// MarshalJSON пишет ответ вручную, а не через теги структуры, из-за одного
-// случая: `result: null` — законный успешный ответ (так отвечает, например,
-// session.updateState), а `omitempty` выбросил бы ключ целиком и превратил
-// успех в ответ без результата. Разделение на две формы делает это явным.
+// MarshalJSON writes the response by hand rather than through struct tags,
+// because of one case: `result: null` is a legitimate success reply (this is
+// how session.updateState answers, for example), while `omitempty` would drop
+// the key entirely and turn success into a reply without a result. The split
+// into two forms makes this explicit.
 func (r Response) MarshalJSON() ([]byte, error) {
 	id := r.ID
 	if len(id) == 0 {

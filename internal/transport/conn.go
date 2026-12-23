@@ -10,25 +10,26 @@ import (
 	"time"
 )
 
-// FrameSender отправляет один фрейм данных канала.
+// FrameSender sends one channel data frame.
 //
-// Порт, а не прямая зависимость от ipc: он позволяет проверять Conn на фейке,
-// без шины и без хоста, — а поверх Conn работает crypto/tls, которому нужен
-// именно настоящий net.Conn, а не заглушка.
+// A port, not a direct dependency on ipc: it lets Conn be checked against a
+// fake, without the bus and without the host — and on top of Conn works
+// crypto/tls, which needs a real net.Conn, not a stub.
 //
-// КОНТРАКТ: payload действителен только на время вызова. Отправитель обязан
-// записать его синхронно либо скопировать сам. Это записано здесь, потому что
-// на другой стороне контракта — горячий путь: копия на каждый кадр стоила
-// 32 КБ мусора на кадр и заметной просадки при всплеске.
+// CONTRACT: the payload is valid only for the duration of the call. The
+// sender must write it synchronously or copy it itself. This is written here
+// because on the other side of the contract is the hot path: a copy per frame
+// cost 32 KB of garbage per frame and a noticeable stall during bursts.
 type FrameSender interface {
 	SendChannelFrame(channelID uint32, payload []byte) error
 }
 
-// Conn — полноценный net.Conn поверх бинарного канала ядра.
+// Conn is a full net.Conn over a core binary channel.
 //
-// Полный интерфейс взят не для галочки: tls.Client принимает net.Conn целиком,
-// вместе с дедлайнами и адресами, и сузить порт до Read/Write/Close значило бы
-// гарантированно переделывать его снизу вверх на этапе TLS.
+// The full interface was not taken for form's sake: tls.Client accepts a
+// net.Conn wholesale, deadlines and addresses included, and narrowing the
+// port to Read/Write/Close would have meant guaranteeing a rewrite from
+// underneath at the TLS stage.
 type Conn struct {
 	channelID uint32
 	addr      Addr
@@ -38,7 +39,7 @@ type Conn struct {
 	maxFrame  int
 
 	inbox  chan []byte
-	remain []byte // непрочитанный хвост последнего фрейма
+	remain []byte // unread tail of the last frame
 
 	readDL  *deadline
 	writeDL *deadline
@@ -46,18 +47,19 @@ type Conn struct {
 	closeOnce sync.Once
 	closed    chan struct{}
 
-	// cancelWrites прерывает ожидание кредита при закрытии.
+	// cancelWrites interrupts a credit wait on close.
 	cancelWrites context.CancelFunc
 	writeCtx     context.Context
 }
 
 var _ net.Conn = (*Conn)(nil)
 
-// NewConn создаёт соединение поверх канала.
+// NewConn creates a connection over a channel.
 //
-// maxFrame — потолок ОДНОГО фрейма для purpose этого канала: 64 KiB для
-// embed-stream, 1 MiB для tcp-relay. Резать обязаны мы: превышение — не
-// backpressure, а протокольное нарушение, за которое ядро убивает процесс.
+// maxFrame is the ceiling of a SINGLE frame for this channel's purpose:
+// 64 KiB for embed-stream, 1 MiB for tcp-relay. Cutting is our job: exceeding
+// it is not backpressure but a protocol violation, and the core kills the
+// process for it.
 func NewConn(channelID uint32, addr Addr, send FrameSender, sendWin *SendWindow, recvWin *RecvWindow, maxFrame, inboxDepth int) *Conn {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Conn{
@@ -76,11 +78,11 @@ func NewConn(channelID uint32, addr Addr, send FrameSender, sendWin *SendWindow,
 	}
 }
 
-// Deliver кладёт пришедший от хоста фрейм в очередь чтения.
+// Deliver puts a frame received from the host into the read queue.
 //
-// Вызывается из цикла диспетчера. Блокируется, если читатель отстал: это и есть
-// backpressure. Буферизовать «на всякий случай» нельзя — неограниченная очередь
-// ровно то, ради устранения чего существует кредитное окно.
+// Called from the dispatcher loop. It blocks if the reader fell behind: that
+// is backpressure. Buffering "just in case" is not allowed — an unbounded
+// queue is exactly what the credit window exists to eliminate.
 func (c *Conn) Deliver(payload []byte) error {
 	select {
 	case <-c.closed:
@@ -95,7 +97,7 @@ func (c *Conn) Read(b []byte) (int, error) {
 		n := copy(b, c.remain)
 		c.remain = c.remain[n:]
 		if len(c.remain) == 0 {
-			// Фрейм дочитан — место в окне освободилось, можно подтверждать.
+			// The frame is fully read — window space is free, we may confirm.
 			c.recvWin.Consumed(1)
 		}
 		return n, nil
@@ -145,8 +147,9 @@ func (c *Conn) Write(b []byte) (int, error) {
 		if err := c.acquireWriteCredit(); err != nil {
 			return written, err
 		}
-		// Без копии: по контракту FrameSender фрейм уходит синхронно, а до
-		// возврата из Write наш вызывающий свой буфер не трогает.
+		// No copy: per the FrameSender contract the frame goes out
+		// synchronously, and until Write returns our caller does not touch
+		// their buffer.
 		if err := c.send.SendChannelFrame(c.channelID, chunk); err != nil {
 			return written, c.opError("write", err)
 		}
@@ -155,13 +158,15 @@ func (c *Conn) Write(b []byte) (int, error) {
 	return written, nil
 }
 
-// acquireWriteCredit ждёт кредита, соблюдая дедлайн записи и закрытие.
+// acquireWriteCredit waits for credit while honoring the write deadline and
+// close.
 //
-// Быстрый путь отдельно от медленного намеренно. При живой сессии кредит есть
-// почти всегда, а медленный путь на каждый кадр поднимает контекст, сторожевую
-// горутину и канал. Дедлайн при этом не теряется: не дождавшись кредита сразу,
-// мы уходим в полный путь, где он соблюдается, — а Write уже проверил
-// истёкший дедлайн на входе.
+// The fast path is kept separate from the slow one deliberately. With a live
+// session credit is almost always available, and the slow path per frame
+// would spin up a context, a watchdog goroutine and a channel. Deadlines are
+// not lost either: if credit is not available immediately we fall into the
+// full path where the deadline is honored — and Write already checked an
+// expired deadline at the entrance.
 func (c *Conn) acquireWriteCredit() error {
 	if c.sendWin.TryAcquire() {
 		return nil
@@ -223,17 +228,17 @@ func (c *Conn) SetWriteDeadline(t time.Time) error {
 	return nil
 }
 
-// opError оборачивает ошибку в *net.OpError — то, что вызывающие ждут от
-// net.Conn. crypto/tls и обычный код проверяют таймаут через
-// errors.Is(err, os.ErrDeadlineExceeded) и net.Error.Timeout(), и голая ошибка
-// эти проверки бы провалила.
+// opError wraps an error into *net.OpError — what callers expect from
+// net.Conn. crypto/tls and ordinary code check timeouts via
+// errors.Is(err, os.ErrDeadlineExceeded) and net.Error.Timeout(), and a bare
+// error would fail those checks.
 func (c *Conn) opError(op string, err error) error {
 	return &net.OpError{Op: op, Net: c.addr.Network(), Addr: c.addr, Err: err}
 }
 
-// RecvWindow отдаёт приёмное окно канала.
+// RecvWindow returns the channel's receive window.
 //
-// Нужен связке кредитных окон: чтобы притормозить RDP-сервер, она удерживает
-// гранты именно этого окна. Возвращается сам объект, а не копия состояния —
-// удержание должно действовать на то окно, которое реально выдаёт кредиты.
+// Needed by the window coupling: to slow the RDP server down it holds the
+// grants of exactly this window. The object itself is returned, not a copy of
+// the state — the hold must act on the window that actually issues grants.
 func (c *Conn) RecvWindow() *RecvWindow { return c.recvWin }

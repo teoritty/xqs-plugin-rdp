@@ -6,28 +6,30 @@ import (
 	"fmt"
 )
 
-// Обращение к ядру за доверием к идентичности сервера.
+// Asking the core to trust the server's identity.
 //
-// Отдельным файлом, а не строкой в lifecycle.go: здесь проходит граница
-// доверия, и её стоит читать целиком, а не искать между регистрацией embed и
-// раздачей кредитов.
+// A separate file rather than a line in lifecycle.go: the trust boundary
+// runs here, and it is worth reading whole — not hunting for it between
+// embed registration and handing out credits.
 
-// trustTimeout — срок вызова trust.verifyPeer.
+// trustTimeout — the deadline for the trust.verifyPeer call.
 //
-// Он не включает ожидание пользователя. Ядро отвечает сразу: «доверяем» или
-// «нет, вопрос задан», а решение человека приезжает потом отдельным
-// подключением. Поэтому здесь обычный короткий срок RPC, а не минуты.
+// It does not include waiting on the user. The core answers right away:
+// "trusted" or "no, the question has been asked", and the human decision
+// arrives later over a separate connection. Hence the ordinary short RPC
+// deadline here, not minutes.
 const trustTimeout = rpcTimeout
 
 type verifyPeerParams struct {
 	SessionID string `json:"sessionId"`
-	// Subject — наше представление о том, с кем мы говорим. Ядро сверяет его с
-	// записью соединения и дальше пользуется своей версией. Расхождение —
-	// отказ: если мы считаем, что говорим с одним, а отправлены к другому, это
-	// либо дефект, либо атака.
+	// Subject — our notion of who we are talking to. The core checks it
+	// against the connection record and then works with its own version. A
+	// mismatch means refusal: if we think we are talking to one host but
+	// were sent to another, that is either a defect or an attack.
 	Subject string `json:"subject"`
-	// MaterialBase64 — наблюдённые байты. Отпечаток считает ядро: прислать
-	// готовый значило бы дать возможность показать одно, а сохранить другое.
+	// MaterialBase64 — the observed bytes. The core computes the
+	// fingerprint: sending a finished one would allow showing one value
+	// while storing another.
 	MaterialBase64 string `json:"materialBase64"`
 }
 
@@ -35,11 +37,12 @@ type verifyPeerResult struct {
 	Trusted bool `json:"trusted"`
 }
 
-// verifyPeer спрашивает ядро про сервер этой сессии.
+// verifyPeer asks the core about this session's server.
 //
-// Возврат false — не ошибка: ядро в этот момент уже показало пользователю
-// вопрос и перевело сессию в ожидание решения. Ошибкой это станет выше, и
-// именно такой, которую вызывающий обязан отличить от сбоя.
+// Returning false is not an error: at that moment the core has already shown
+// the user the question and moved the session into awaiting-decision state.
+// It becomes an error higher up, and exactly one the caller must tell apart
+// from a failure.
 func (m *Manager) verifyPeer(parent context.Context, sessionID, subject string, material []byte) (bool, error) {
 	ctx, cancel := context.WithTimeout(parent, trustTimeout)
 	defer cancel()

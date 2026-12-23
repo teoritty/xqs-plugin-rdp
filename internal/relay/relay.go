@@ -1,9 +1,9 @@
-// Package relay перекачивает байты между браузером и RDP-сервером после того,
-// как рукопожатие закончилось.
+// Package relay moves bytes between the browser and the RDP server after the
+// handshake has ended.
 //
-// С этого момента плагин поток НЕ разбирает. Это нормативный инвариант §1
-// спеки: всё, что потребует понимания клиентских RDP PDU, — отдельная фаза с
-// документированным исключением, а не строчка здесь.
+// From this point the plugin does NOT parse the stream. This is the plugin's
+// normative invariant: anything that would require understanding client RDP
+// PDUs is a separate decision with a documented exception, not a line here.
 package relay
 
 import (
@@ -14,37 +14,37 @@ import (
 	"sync"
 )
 
-// bufSize — размер буфера перекачки.
+// bufSize is the copy buffer size.
 //
-// Меньше потолка фрейма embed-stream (64 KiB) намеренно: так одна порция
-// перекачки никогда не превращается в два фрейма, и поведение окна остаётся
-// предсказуемым — один Read даёт один Write даёт один кредит.
+// Deliberately below the embed-stream frame ceiling (64 KiB): that way one
+// copy portion never turns into two frames, and window behaviour stays
+// predictable — one Read gives one Write gives one credit.
 const bufSize = 32 << 10
 
-// Window — то, что релей умеет делать с кредитным окном.
+// Window is what the relay can do with a credit window.
 //
-// Интерфейс, а не *transport.RecvWindow: связка проверяется на фейке, где
-// видно, когда именно давление приложено, а с настоящим окном это пришлось бы
-// выводить по косвенным признакам.
+// An interface, not *transport.RecvWindow: the coupling is tested against a
+// fake, where it is visible exactly when pressure is applied; with the real
+// window that would have to be inferred from indirect signs.
 type Window interface {
 	Hold()
 	Release()
 	Held() bool
 }
 
-// Coupling связывает два кредитных окна.
+// Coupling ties two credit windows together.
 //
-// Смысл: труба к RDP-серверу регулируется по состоянию трубы к браузеру.
-// Браузер перестал успевать → удерживаем гранты на канале к серверу → ядро
-// паузит чтение из TCP → сервер притормаживает. Давление доходит до источника
-// вместо того, чтобы копиться у нас.
+// The idea: the pipe to the RDP server is regulated by the state of the pipe
+// to the browser. The browser falls behind → we hold the grants on the
+// channel to the server → the core pauses reading from TCP → the server
+// slows down. Pressure reaches the source instead of piling up with us.
 //
-// Это ядро дизайна релея, а не оптимизация. Без связки медленный браузер
-// упирался бы в 120-секундный потолок подтверждений на стороне ядра — то есть
-// пользователь видел бы замерший на две минуты экран вместо плавного
-// притормаживания.
+// This is the core of the relay design, not an optimization. Without the
+// coupling a slow browser would run into the 120-second confirmation ceiling
+// on the core side — that is, the user would see a screen frozen for two
+// minutes instead of a smooth slowdown.
 type Coupling struct {
-	upstream Window // окно канала к серверу: его и удерживаем
+	upstream Window // the window on the channel to the server: the one we hold
 
 	mu   sync.Mutex
 	held bool
@@ -54,9 +54,9 @@ func NewCoupling(upstream Window) *Coupling {
 	return &Coupling{upstream: upstream}
 }
 
-// Pause удерживает upstream. Идемпотентна: браузер может сообщать о заторе
-// многократно, и каждое сообщение не должно добавлять по удержанию — иначе
-// снять их все станет нечем.
+// Pause holds upstream. Idempotent: the browser may report congestion many
+// times, and each report must not add another hold — otherwise there would
+// be no way to lift them all.
 func (c *Coupling) Pause() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -67,7 +67,7 @@ func (c *Coupling) Pause() {
 	c.upstream.Hold()
 }
 
-// Resume снимает удержание. Тоже идемпотентна, по той же причине.
+// Resume lifts the hold. Also idempotent, for the same reason.
 func (c *Coupling) Resume() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -78,18 +78,18 @@ func (c *Coupling) Resume() {
 	c.upstream.Release()
 }
 
-// Paused сообщает текущее состояние.
+// Paused reports the current state.
 func (c *Coupling) Paused() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.held
 }
 
-// Pump перекачивает байты в обе стороны, пока одна из сторон не закончится.
+// Pump moves bytes both ways until one of the sides ends.
 //
-// Возвращает первую ошибку, которая не является нормальным концом потока.
-// Закрытие любой из сторон завершает обе: половина живой сессии бесполезна, а
-// оставленная висеть горутина пережила бы саму сессию.
+// Returns the first error that is not a normal end of stream. Closing either
+// side finishes both: half a live session is useless, and a goroutine left
+// hanging would outlive the session itself.
 func Pump(browser, server io.ReadWriteCloser) error {
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
@@ -98,7 +98,7 @@ func Pump(browser, server io.ReadWriteCloser) error {
 	go func() {
 		defer wg.Done()
 		errs[0] = copyStream(server, browser, "browser→server")
-		// Закрываем обе стороны: вторая половина без первой не нужна.
+		// Close both sides: the second half is not needed without the first.
 		_ = server.Close()
 		_ = browser.Close()
 	}()
@@ -113,8 +113,8 @@ func Pump(browser, server io.ReadWriteCloser) error {
 	return errors.Join(errs[0], errs[1])
 }
 
-// copyStream — io.Copy со своим буфером и без превращения конца потока в
-// ошибку.
+// copyStream is io.Copy with its own buffer and without turning the end of
+// the stream into an error.
 func copyStream(dst io.Writer, src io.Reader, name string) error {
 	buf := make([]byte, bufSize)
 	_, err := io.CopyBuffer(dst, src, buf)
@@ -123,7 +123,8 @@ func copyStream(dst io.Writer, src io.Reader, name string) error {
 		slog.Debug("relay: поток закончился", "direction", name)
 		return nil
 	case errors.Is(err, io.ErrClosedPipe), errors.Is(err, net.ErrClosed):
-		// Встречное направление уже закрыло соединение — это не сбой.
+		// The opposite direction already closed the connection — not a
+		// failure.
 		slog.Debug("relay: поток закрыт встречной стороной", "direction", name)
 		return nil
 	default:

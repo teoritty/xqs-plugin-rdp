@@ -5,31 +5,31 @@ import (
 	"time"
 )
 
-// deadline — истекающий срок, по которому просыпается заблокированная операция.
+// deadline is an expiring time point that wakes up a blocked operation.
 //
-// У канальной трубы нет сокета, у которого можно попросить таймаут, поэтому
-// дедлайны приходится строить самим. Это не заглушка ради удовлетворения
-// интерфейса: crypto/tls ставит дедлайны всерьёз, и «дедлайн, который ничего не
-// делает» превратился бы в зависшее навсегда TLS-рукопожатие.
+// A channel pipe has no socket to ask for a timeout, so deadlines have to be
+// built ourselves. This is not a stub to satisfy an interface: crypto/tls sets
+// deadlines seriously, and a "deadline that does nothing" would turn into a
+// TLS handshake hung forever.
 //
-// Устройство — как у pipeDeadline в стандартной библиотеке: канал, который
-// закрывается по истечении срока, плюс таймер, который его закрывает.
-// Ожидающий делает select по нему и по своим данным.
+// The construction mirrors pipeDeadline in the standard library: a channel
+// that closes when the deadline expires, plus a timer that closes it. Waiters
+// select on it and on their data.
 type deadline struct {
 	mu     sync.Mutex
 	timer  *time.Timer
-	cancel chan struct{} // закрывается, когда срок истёк
+	cancel chan struct{} // closed when the deadline expires
 }
 
 func newDeadline() *deadline {
 	return &deadline{cancel: make(chan struct{})}
 }
 
-// set устанавливает срок. Нулевое время снимает дедлайн.
+// set installs a deadline. The zero time clears it.
 //
-// Семантика net.Conn требует, чтобы уже истёкший дедлайн продолжал заваливать
-// операции, пока его не переустановят: «отвиснуть и поехать дальше» после
-// таймаута — это не то, чего ждёт вызывающий, который таймаут поставил.
+// net.Conn semantics require an already-expired deadline to keep failing
+// operations until it is reinstalled: "un-sticking and carrying on" after a
+// timeout is not what the caller that set the timeout expects.
 func (d *deadline) set(t time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -39,7 +39,7 @@ func (d *deadline) set(t time.Time) {
 		d.timer = nil
 	}
 
-	// Переустановка воскрешает канал: старый мог быть уже закрыт.
+	// Reinstalling resurrects the channel: the old one may already be closed.
 	select {
 	case <-d.cancel:
 		d.cancel = make(chan struct{})
@@ -62,18 +62,19 @@ func (d *deadline) set(t time.Time) {
 		})
 		return
 	}
-	// Срок в прошлом — операции обязаны падать немедленно, а не «почти сразу».
+	// A deadline in the past — operations must fail immediately, not "almost
+	// immediately".
 	close(d.cancel)
 }
 
-// wait возвращает канал, который закроется по истечении срока.
+// wait returns the channel that closes when the deadline expires.
 func (d *deadline) wait() <-chan struct{} {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.cancel
 }
 
-// expired сообщает, истёк ли срок прямо сейчас.
+// expired reports whether the deadline is expired right now.
 func (d *deadline) expired() bool {
 	select {
 	case <-d.wait():

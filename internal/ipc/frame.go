@@ -7,37 +7,36 @@ import (
 	"io"
 )
 
-// ErrProtocol — нарушение, после которого продолжать нельзя.
+// ErrProtocol marks a violation after which continuing is impossible.
 //
-// Ядро на протокольное нарушение не отвечает ошибкой: оно закрывает stdio и
-// убивает процесс, а затем перезапускает нас (до трёх раз). Поэтому у нас нет
-// права на снисходительный парсер — любая неоднозначность на нашей стороне
-// превращается в цикл перезапусков, который пользователь видит как мигающий
-// плагин.
+// The core does not answer a protocol violation with an error: it closes
+// stdio and kills the process, then restarts us (up to three times). So we
+// have no right to a lenient parser — any ambiguity on our side turns into a
+// restart loop the user sees as a flickering plugin.
 //
-// Обрыв потока на границе фрейма к этому классу НЕ относится: это обычный
-// конец жизни процесса, и путать их нельзя.
+// A stream break at a frame boundary does NOT belong to this class: it is the
+// normal end of a process's life, and the two must not be confused.
 var ErrProtocol = errors.New("ipc: protocol violation")
 
 const headerLen = 9
 
-// Frame — одно сообщение на шине. ChannelID == 0 означает управляющую
-// плоскость JSON-RPC.
+// Frame is one message on the bus. ChannelID == 0 means the JSON-RPC control
+// plane.
 type Frame struct {
 	Kind      byte
 	ChannelID uint32
 	Payload   []byte
 }
 
-// ReadFrame читает ровно один фрейм.
+// ReadFrame reads exactly one frame.
 //
-// Возвращает io.EOF на чистой границе, io.ErrUnexpectedEOF при обрыве внутри
-// фрейма и ErrProtocol на нарушении.
+// Returns io.EOF at a clean boundary, io.ErrUnexpectedEOF on a break inside a
+// frame, and ErrProtocol on a violation.
 func ReadFrame(r io.Reader) (Frame, error) {
 	var h [headerLen]byte
 	if _, err := io.ReadFull(r, h[:]); err != nil {
-		// ReadFull отдаёт ErrUnexpectedEOF при частичном заголовке и EOF при
-		// пустом потоке. Оба — конец потока, не нарушение.
+		// ReadFull returns ErrUnexpectedEOF on a partial header and EOF on an
+		// empty stream. Both are end of stream, not a violation.
 		return Frame{}, err
 	}
 	n := binary.BigEndian.Uint32(h[0:4])
@@ -48,8 +47,8 @@ func ReadFrame(r io.Reader) (Frame, error) {
 	if !ok {
 		return Frame{}, fmt.Errorf("%w: неизвестный kind %#x", ErrProtocol, kind)
 	}
-	// Проверка ДО аллокации: длина пришла от недоверенной стороны, и доверчивый
-	// make() здесь — это OOM по чужой команде.
+	// Checked BEFORE allocating: the length comes from the untrusted side, and
+	// a trusting make() here means an OOM on someone else's command.
 	if n > uint32(limit) {
 		return Frame{}, fmt.Errorf("%w: длина %d сверх потолка %d для kind %#x", ErrProtocol, n, limit, kind)
 	}
@@ -60,7 +59,7 @@ func ReadFrame(r io.Reader) (Frame, error) {
 	payload := make([]byte, n)
 	if _, err := io.ReadFull(r, payload); err != nil {
 		if errors.Is(err, io.EOF) {
-			// Заголовок обещал n байт, поток кончился раньше.
+			// The header promised n bytes, the stream ended sooner.
 			return Frame{}, io.ErrUnexpectedEOF
 		}
 		return Frame{}, err
@@ -68,8 +67,8 @@ func ReadFrame(r io.Reader) (Frame, error) {
 	return Frame{Kind: kind, ChannelID: channelID, Payload: payload}, nil
 }
 
-// WriteFrame пишет ровно один фрейм, отказываясь от того, что ядро сочло бы
-// нарушением. Отказ здесь дешевле, чем убитый процесс там.
+// WriteFrame writes exactly one frame, refusing anything the core would
+// consider a violation. Refusing here is cheaper than a killed process there.
 func WriteFrame(w io.Writer, f Frame) error {
 	limit, ok := maxPayload(f.Kind)
 	if !ok {

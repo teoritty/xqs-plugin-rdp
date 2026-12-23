@@ -1,24 +1,28 @@
-// Command xqs-rdp-vendor раскладывает веб-клиент IronRDP в ui/vendor/ironrdp.
+// Command xqs-rdp-vendor lays the IronRDP web client out into
+// ui/vendor/ironrdp.
 //
-// Он существует из-за одной правки, которую приходится вносить в чужой код, и
-// именно поэтому он инструмент, а не инструкция в README: правка должна
-// воспроизводиться при каждом обновлении одинаково, а не по памяти.
+// It exists because of a single edit that has to be made in someone else's
+// code, and that is exactly why it is a tool and not a README instruction:
+// the edit must reproduce identically at every update, not from memory.
 //
-// # Правка и её причина
+// # The edit and its reason
 //
-// В npm-пакете модуль WebAssembly зашит в JS одной строкой
-// `data:application/wasm;base64,…`, которую загрузчик тянет через fetch().
-// CSP embed-роутов ядра — `connect-src 'self'`, и `data:` в неё не входит:
-// запрос блокируется, init() падает с «Failed to fetch», страница не доходит
-// даже до открытия туннеля. Проверено вживую.
+// In the npm package the WebAssembly module is baked into the JS as one
+// line, `data:application/wasm;base64,…`, which the loader pulls through
+// fetch(). The CSP of the core's embed routes is `connect-src 'self'`, and
+// `data:` is not part of it: the request is blocked, init() fails with
+// "Failed to fetch", and the page never even reaches opening the tunnel.
+// Verified live.
 //
-// Поэтому base64 распаковывается в отдельный .wasm рядом с модулем, а строка
-// заменяется на `new URL("./…wasm", import.meta.url)`. Запрос становится
-// same-origin и проходит; загрузчик wasm-bindgen принимает URL там же, где
-// принимал строку, так что поведение не меняется. Go отдаёт .wasm как
-// application/wasm, поэтому работает быстрый путь instantiateStreaming.
+// So the base64 is unpacked into a separate .wasm next to the module, and
+// the line is replaced with `new URL("./…wasm", import.meta.url)`. The
+// request becomes same-origin and passes; the wasm-bindgen loader accepts a
+// URL exactly where it accepted a string, so behavior does not change. Go
+// serves .wasm as application/wasm, so the fast path
+// instantiateStreaming works.
 //
-// Побочно бандл худеет: base64 весит на треть больше двоичных данных.
+// As a side effect the bundle slimmed down: base64 weighs a third more than
+// the binary data.
 package main
 
 import (
@@ -42,10 +46,10 @@ const (
 )
 
 type source struct {
-	pkg  string // каталог пакета в node_modules
-	js   string // имя JS-файла
-	dts  string // как назвать .d.ts на выходе
-	wasm bool   // распаковывать ли встроенный WebAssembly
+	pkg  string // the package directory in node_modules
+	js   string // the JS file name
+	dts  string // what to call the .d.ts in the output
+	wasm bool   // whether to unpack the embedded WebAssembly
 }
 
 var sources = []source{
@@ -100,17 +104,18 @@ func vendorOne(modules, out string, s source) error {
 	return os.WriteFile(filepath.Join(out, s.js), []byte(patched), 0o644)
 }
 
-// extractWasm находит строковый литерал с data-URI, декодирует его и заменяет
-// сам литерал ссылкой на файл.
+// extractWasm finds the string literal holding a data-URI, decodes it and
+// replaces the literal itself with a file reference.
 //
-// Ищется именно литерал, а не «const kA = …»: имя переменной минифицировано и
-// меняется от сборки к сборке, а префикс data-URI — нет.
+// The literal itself is what we look for, not "const kA = …": the variable
+// name is minified and changes from build to build, the data-URI prefix does
+// not.
 func extractWasm(js string) (string, []byte, error) {
 	start := strings.Index(js, dataURIPrefix)
 	if start < 0 {
 		return "", nil, fmt.Errorf("data-URI с WebAssembly не найден — возможно, апстрим перестал его встраивать; тогда эта правка больше не нужна")
 	}
-	// Литерал начинается кавычкой непосредственно перед префиксом.
+	// The literal begins with a quote immediately before the prefix.
 	quote := start - 1
 	if quote < 0 || (js[quote] != '"' && js[quote] != '\'') {
 		return "", nil, fmt.Errorf("перед data-URI нет открывающей кавычки — форма модуля изменилась, правку надо пересмотреть")
@@ -126,8 +131,9 @@ func extractWasm(js string) (string, []byte, error) {
 	if err != nil {
 		return "", nil, fmt.Errorf("декодирование base64: %w", err)
 	}
-	// Проверяем, что получили именно модуль WebAssembly, а не что-то похожее:
-	// молча записать мусор в .wasm значит отложить ошибку до браузера.
+	// Check that we got an actual WebAssembly module and not something
+	// similar: silently writing junk into the .wasm defers the error until
+	// the browser.
 	if len(wasm) < 4 || string(wasm[:4]) != "\x00asm" {
 		return "", nil, fmt.Errorf("декодированные данные не начинаются с сигнатуры WebAssembly")
 	}
@@ -156,7 +162,7 @@ func copyFile(src, dst string) error {
 	return outF.Close()
 }
 
-// writeChecksums пишет SHA256SUMS в том же формате, что и упаковщик бандла.
+// writeChecksums writes SHA256SUMS in the same format as the bundle packer.
 func writeChecksums(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {

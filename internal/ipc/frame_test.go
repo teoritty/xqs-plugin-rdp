@@ -36,9 +36,9 @@ func TestFrameRoundTrip(t *testing.T) {
 	}
 }
 
-// Заголовок обязан быть ровно [4B len][1B kind][4B channelId], big-endian.
-// Это проверяется на байтах, а не через round-trip: round-trip пройдёт и при
-// согласованно неверном формате, а ядро — нет.
+// The header must be exactly [4B len][1B kind][4B channelId], big-endian.
+// This is checked on bytes, not through a round-trip: a round-trip passes even
+// with a consistently wrong format, the core will not.
 func TestFrameHeaderIsBigEndianNineBytes(t *testing.T) {
 	var buf bytes.Buffer
 	if err := ipc.WriteFrame(&buf, ipc.Frame{Kind: ipc.KindChannelData, ChannelID: 0x01020304, Payload: []byte{0xAA}}); err != nil {
@@ -51,7 +51,7 @@ func TestFrameHeaderIsBigEndianNineBytes(t *testing.T) {
 }
 
 func TestReadFrameRejectsReservedKind(t *testing.T) {
-	// 0x04-0x0F зарезервированы и запрещены в v1; 0x00 и 0xFF тоже не наши.
+	// 0x04-0x0F are reserved and forbidden in v1; 0x00 and 0xFF are not ours either.
 	for _, kind := range []byte{0x00, 0x04, 0x0F, 0xFF} {
 		raw := []byte{0x00, 0x00, 0x00, 0x01, kind, 0x00, 0x00, 0x00, 0x00, 0xAA}
 		_, err := ipc.ReadFrame(bytes.NewReader(raw))
@@ -61,8 +61,8 @@ func TestReadFrameRejectsReservedKind(t *testing.T) {
 	}
 }
 
-// Длина проверяется ДО аллокации: она приходит от недоверенной стороны, и
-// доверчивый make() здесь — это OOM по чужой команде.
+// The length is checked BEFORE allocating: it comes from the untrusted side,
+// and a trusting make() here means an OOM on someone else's command.
 func TestReadFrameRejectsOversizedLength(t *testing.T) {
 	raw := []byte{0xFF, 0xFF, 0xFF, 0xFF, ipc.KindChannelData, 0x00, 0x00, 0x00, 0x01}
 	_, err := ipc.ReadFrame(bytes.NewReader(raw))
@@ -79,8 +79,8 @@ func TestReadFrameRejectsOversizedJSONRPC(t *testing.T) {
 	}
 }
 
-// Кредит — фиксированные 8 байт: [4B channelId][4B credit]. Другая длина
-// означает, что мы неверно поняли формат.
+// Credit is a fixed 8 bytes: [4B channelId][4B credit]. Any other length
+// means we have misunderstood the format.
 func TestReadFrameRejectsWrongCreditLength(t *testing.T) {
 	raw := []byte{0x00, 0x00, 0x00, 0x09, ipc.KindCredit, 0x00, 0x00, 0x00, 0x01}
 	_, err := ipc.ReadFrame(bytes.NewReader(raw))
@@ -89,8 +89,9 @@ func TestReadFrameRejectsWrongCreditLength(t *testing.T) {
 	}
 }
 
-// Обрыв на границе фрейма — это конец потока: ядро закрыло stdio. Это НЕ
-// протокольное нарушение, и путать их нельзя: реакция на них разная.
+// A break at a frame boundary is end of stream: the core closed stdio. This
+// is NOT a protocol violation, and the two must not be confused: they are
+// reacted to differently.
 func TestReadFrameTruncatedHeaderIsNotProtocolViolation(t *testing.T) {
 	_, err := ipc.ReadFrame(bytes.NewReader([]byte{0x00, 0x00}))
 	if err == nil {
@@ -116,8 +117,8 @@ func TestReadFrameTruncatedPayload(t *testing.T) {
 	}
 }
 
-// Отправка сверх потолка убивает процесс на стороне ядра, поэтому писатель
-// обязан отказать сам, а не полагаться на то, что вызывающий посчитал верно.
+// Sending over the ceiling kills the process on the core side, so the writer
+// must refuse on its own rather than trust that the caller counted correctly.
 func TestWriteFrameRefusesOversizedPayload(t *testing.T) {
 	big := make([]byte, ipc.MaxChannelData+1)
 	err := ipc.WriteFrame(io.Discard, ipc.Frame{Kind: ipc.KindChannelData, ChannelID: 1, Payload: big})
@@ -133,9 +134,10 @@ func TestWriteFrameRefusesReservedKind(t *testing.T) {
 	}
 }
 
-// Потолок embed-stream (64 KiB) ниже общего потолка kind=0x02 (1 MiB) и на
-// уровне фрейма не виден: резать обязан вызывающий, который знает purpose.
-// Тест фиксирует само наличие константы и её значение.
+// The embed-stream ceiling (64 KiB) is below the general kind=0x02 ceiling
+// (1 MiB) and is invisible at the frame level: the caller that knows the
+// purpose must do the cutting. The test pins the constant's existence and
+// value.
 func TestEmbedStreamCeilingIs64KiB(t *testing.T) {
 	if ipc.MaxEmbedStream != 64*1024 {
 		t.Fatalf("MaxEmbedStream = %d, ожидалось 65536", ipc.MaxEmbedStream)

@@ -1,13 +1,15 @@
-// Package credssp реализует клиентскую сторону MS-CSSP — того самого NLA,
-// который RDP-сервер требует до всякой графики.
+// Package credssp implements the client side of MS-CSSP — the very NLA that
+// an RDP server demands before any graphics.
 //
-// Пакет чистый: он не открывает соединений и не знает про TLS. Обмен идёт
-// через io.ReadWriter, который ему дают снаружи. Это то, что позволяет
-// проверять структуру на векторах, а живую цепочку — на стенде.
+// The package is pure: it opens no connections and knows nothing about TLS.
+// The exchange runs over an io.ReadWriter handed to it from outside. That is
+// what lets the structure be checked against test vectors while the live
+// chain is checked on the rig.
 //
-// Класс дефекта здесь особый: ошибка в привязке к ключу или в упаковке
-// учётных данных даёт не «не работает», а молча ослабленную аутентификацию.
-// Поэтому всё, что можно проверить без сервера, проверяется без сервера.
+// The defect class here is special: a bug in the key binding or in credential
+// packing does not give "doesn't work" — it gives silently weakened
+// authentication. So everything checkable without a server is checked without
+// a server.
 package credssp
 
 import (
@@ -41,16 +43,17 @@ type negoItem struct {
 	Token []byte `asn1:"explicit,tag:0"`
 }
 
-// Две проекции на теги вместо одной — по той же причине, что в
-// internal/cleanpath: клиент и сервер отправляют разные подмножества полей.
+// Two projections over the tags instead of one, for the same reason as in
+// internal/cleanpath: client and server send different subsets of the fields.
 //
-// Конкретно: errorCode отправляет только сервер. В общей структуре Go-ASN.1
-// кодировал бы его нулём в каждом нашем сообщении (omitempty на сериализации
-// работает лишь для срезов), то есть мы бы в каждом запросе сообщали серверу
-// несуществующий статус.
+// Concretely: only the server sends errorCode. In a single shared struct
+// Go-ASN.1 would encode it as zero in every one of our messages (omitempty
+// on serialization only works for slices), i.e. every request would report a
+// nonexistent status to the server.
 //
-// На разборе, наоборот, все поля обязаны быть optional: omitempty на приёме не
-// действует, и без optional декодер требует поле, которого в сообщении нет.
+// On parsing, conversely, every field must be optional: omitempty has no
+// effect on decoding, and without optional the decoder demands a field the
+// message does not carry.
 type tsRequestClientDER struct {
 	Version     int        `asn1:"explicit,tag:0"`
 	NegoTokens  []negoItem `asn1:"explicit,tag:1,omitempty"`
@@ -68,7 +71,7 @@ type tsRequestWireDER struct {
 	ClientNonce []byte     `asn1:"explicit,tag:5,optional,omitempty"`
 }
 
-// Marshal кодирует TSRequest в DER.
+// Marshal encodes a TSRequest to DER.
 func (r TSRequest) Marshal() ([]byte, error) {
 	d := tsRequestClientDER{
 		Version:     r.Version,
@@ -86,11 +89,11 @@ func (r TSRequest) Marshal() ([]byte, error) {
 	return out, nil
 }
 
-// UnmarshalTSRequest разбирает TSRequest.
+// UnmarshalTSRequest parses a TSRequest.
 //
-// Хвост после SEQUENCE — ошибка: TSRequest идёт по потоку внутри TLS вплотную
-// к следующим данным, и лишние байты означают, что мы неверно определили
-// границу сообщения.
+// A tail after the SEQUENCE is an error: TSRequests travel inside TLS back to
+// back with the following data, and extra bytes mean we got the message
+// boundary wrong.
 func UnmarshalTSRequest(b []byte) (TSRequest, error) {
 	var d tsRequestWireDER
 	rest, err := asn1.Unmarshal(b, &d)
@@ -106,14 +109,15 @@ func UnmarshalTSRequest(b []byte) (TSRequest, error) {
 		PubKeyAuth:  d.PubKeyAuth,
 		ClientNonce: d.ClientNonce,
 		ErrorCode:   d.ErrorCode,
-		// Отсутствующий errorCode и errorCode = 0 неразличимы после разбора.
-		// На практике это не мешает: NTSTATUS 0 — это успех, и сервер шлёт
-		// поле только при отказе. Но полагаться на «поле есть» нельзя, поэтому
-		// признаком ошибки считается именно ненулевое значение.
+		// A missing errorCode and errorCode = 0 are indistinguishable after
+		// parsing. In practice it does not matter: NTSTATUS 0 is success, and
+		// the server sends the field only on failure. But one must not rely on
+		// "the field is present", so a nonzero value is the error marker.
 		HasError: d.ErrorCode != 0,
 	}
-	// negoTokens — SEQUENCE OF, но в NLA всегда ровно один элемент. Больше
-	// одного означает, что мы читаем не то, что думаем.
+	// negoTokens is a SEQUENCE OF, but in NLA there is always exactly one
+	// element. More than one means we are reading something other than what we
+	// think.
 	switch len(d.NegoTokens) {
 	case 0:
 	case 1:
