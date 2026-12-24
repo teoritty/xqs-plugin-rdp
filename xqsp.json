@@ -1,7 +1,7 @@
 {
   "id": "com.xquakshell.rdp",
   "name": "RDP",
-  "version": "1.0.0-pre.3",
+  "version": "1.0.0-pre.4",
   "description": "RDP session client (embed viewer) for xQuakShell.",
   "author": "teoritty",
   "license": "GPL-3.0",
