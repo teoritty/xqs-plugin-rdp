@@ -16,7 +16,7 @@
 // page did show the picture but had no input at all, and the scan-code
 // table would have had to be rewritten next to an existing one.
 
-import { init, Backend, enableCredssp } from './vendor/ironrdp/iron-remote-desktop-rdp.js';
+import { init, Backend, displayControl, enableCredssp } from './vendor/ironrdp/iron-remote-desktop-rdp.js';
 // Imported for its side effect: the module registers <iron-remote-desktop>.
 import './vendor/ironrdp/iron-remote-desktop.js';
 
@@ -70,10 +70,15 @@ function tunnelUrlFromLocation() {
 let viewport = null;
 let userInteraction = null;
 
+// currentViewport measures our own window first: it is the only size that
+// updates on every panel change, while the host's embed.viewport arrives
+// when the host notices — and the value it carries goes stale the moment it
+// is stored. The host's numbers are used only when the window reports
+// nothing, which is what a hidden panel looks like from inside.
 function currentViewport() {
-  const width = (viewport && viewport.widthPx) || window.innerWidth;
-  const height = (viewport && viewport.heightPx) || window.innerHeight;
-  const scale = (viewport && viewport.devicePixelRatio) || window.devicePixelRatio || 1;
+  const width = window.innerWidth || (viewport && viewport.widthPx) || 0;
+  const height = window.innerHeight || (viewport && viewport.heightPx) || 0;
+  const scale = window.devicePixelRatio || (viewport && viewport.devicePixelRatio) || 1;
   return { width: clampDesktop(width), height: clampDesktop(height), scale };
 }
 
@@ -118,18 +123,57 @@ window.addEventListener('message', (event) => {
   }
 });
 
+// The last size we asked for. Both the host's embed.viewport and our own
+// observer can report the same state twice (a message and an observer event
+// arrive for one drag), and a duplicate Monitor Layout for a server that
+// already sits at that size is traffic for nothing.
+let lastAppliedSize = '';
+
 function applyViewport() {
   if (!userInteraction) return;
   const { width, height, scale } = currentViewport();
+  const key = `${width}x${height}@${scale}`;
+  if (key === lastAppliedSize) return;
+  lastAppliedSize = key;
   try {
     userInteraction.resize(width, height, scale);
   } catch (e) {
     // The server may not support Display Control. That is no reason to
     // drop the session: the resolution simply stays the one we connected
-    // with, and the component centers the picture (flexcenter).
+    // with, and the component centers the picture (flexcenter). Undo the
+    // dedup key as well, so a later retry of the same size is not swallowed.
+    lastAppliedSize = '';
     console.warn('resize отклонён сервером:', e);
   }
 }
+
+// watchOwnViewport keeps the page in step with the panel by itself: an
+// embed.viewport message only arrives when the host gets around to measuring,
+// while ResizeObserver fires for every change of our box — a window resize,
+// fullscreen toggled off, a drag to a bigger monitor. The size of the picture
+// is not its own input (html and body are locked to 100% and overflow is
+// hidden), so a desktop resize never loops back into another observer event.
+function watchOwnViewport() {
+  new ResizeObserver(() => applyViewport()).observe(document.documentElement);
+  watchResolutionChanges();
+}
+
+// Dragging to a monitor with different scaling changes devicePixelRatio while
+// the panel's pixel size may not change at all — and the desktop wants to
+// match the ratio, not just the box. matchMedia resolves one exact ratio, so
+// after it fires we subscribe again for the next one.
+function watchResolutionChanges() {
+  const query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+  query.addEventListener('change', () => {
+    applyViewport();
+    watchResolutionChanges();
+  }, { once: true });
+}
+
+// Start observing immediately: applyViewport has nothing to resize until the
+// session is up, but the observer must already be watching when the panel
+// starts moving.
+watchOwnViewport();
 
 async function main() {
   await init('info');
@@ -179,6 +223,14 @@ async function main() {
     // The resolution is requested to match the panel size: fitting the
     // picture with scaling is not the same as showing it as is.
     .withDesktopSize({ width, height })
+    // Display Control is the static channel the desktop is resized over.
+    // It is OFF by default in the vendored wasm (use_display_control: false),
+    // and with it off userInteraction.resize() never reaches the server at
+    // all — the wasm even carries the warning "Display Control Virtual
+    // Channel is not available" for that case. This is what makes the
+    // session follow the panel; the proxy relays the channel untouched, the
+    // plugin does not have to know about it.
+    .withExtension(displayControl(true))
     // Cutoff point: the browser does not request NLA. Dropping this flag
     // breaks the whole scheme; see internal/proxy/mcs.go for why.
     .withExtension(enableCredssp(false))
