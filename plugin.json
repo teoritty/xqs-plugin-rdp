@@ -1,7 +1,7 @@
 {
   "id": "com.xquakshell.rdp",
   "name": "RDP",
-  "version": "1.0.0-pre.2",
+  "version": "1.0.0-pre.3",
   "description": "RDP session client (embed viewer) for xQuakShell.",
   "engine": {
     "type": "go-binary",
