@@ -19,6 +19,7 @@
 import { init, Backend, displayControl, enableCredssp } from './vendor/ironrdp/iron-remote-desktop-rdp.js';
 // Imported for its side effect: the module registers <iron-remote-desktop>.
 import './vendor/ironrdp/iron-remote-desktop.js';
+import { scaleFactorPercent } from './desktopScale.js';
 
 const statusEl = document.getElementById('status');
 const mountEl = document.getElementById('session');
@@ -132,11 +133,15 @@ let lastAppliedSize = '';
 function applyViewport() {
   if (!userInteraction) return;
   const { width, height, scale } = currentViewport();
-  const key = `${width}x${height}@${scale}`;
+  // devicePixelRatio never goes to the protocol as-is: DesktopScaleFactor is
+  // a percent, and ironrdp ends the session over an out-of-range one. The
+  // mapping to the spec values (100/140/180) lives in desktopScale.js.
+  const factor = scaleFactorPercent(scale);
+  const key = `${width}x${height}@${factor}`;
   if (key === lastAppliedSize) return;
   lastAppliedSize = key;
   try {
-    userInteraction.resize(width, height, scale);
+    userInteraction.resize(width, height, factor);
   } catch (e) {
     // The server may not support Display Control. That is no reason to
     // drop the session: the resolution simply stays the one we connected

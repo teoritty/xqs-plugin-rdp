@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -59,5 +60,30 @@ func TestBootJsTracksOwnViewport(t *testing.T) {
 	}
 	if !strings.Contains(src, "matchMedia") {
 		t.Fatal("ui/boot.js must watch devicePixelRatio changes (drag between monitors leaves the size alone)")
+	}
+}
+
+// DesktopScaleFactor is a percent inside the Display Control channel (ironrdp
+// refuses to encode outside 100..=500, and the session ends over the failed
+// encode). boot.js must map devicePixelRatio through scaleFactorPercent
+// instead of handing the ratio to the protocol — that is what killed the
+// session on "Desktop scale factor is out of range".
+func TestBootJsScalesWithProtocolPercents(t *testing.T) {
+	src := readBootJS(t)
+	if strings.Contains(src, "resize(width, height, scale)") {
+		t.Fatal("ui/boot.js passes devicePixelRatio straight to resize — it is a ratio, the protocol wants a percent")
+	}
+	if !strings.Contains(src, "scaleFactorPercent") {
+		t.Fatal("ui/boot.js must map the ratio through scaleFactorPercent")
+	}
+
+	// The mapping itself is pure, so test it directly rather than grep it.
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed; the mapping test is skipped")
+	}
+	out, err := exec.Command(node, "--test", "testdata/desktopScale.test.mjs").CombinedOutput()
+	if err != nil {
+		t.Fatalf("node --test testdata/desktopScale.test.mjs: %v\n%s", err, out)
 	}
 }
