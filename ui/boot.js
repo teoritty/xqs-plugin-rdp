@@ -19,7 +19,7 @@
 import { init, Backend, displayControl, enableCredssp } from './vendor/ironrdp/iron-remote-desktop-rdp.js';
 // Imported for its side effect: the module registers <iron-remote-desktop>.
 import './vendor/ironrdp/iron-remote-desktop.js';
-import { scaleFactorPercent } from './desktopScale.js';
+import { physicalSize, scaleFactorPercent } from './desktopScale.js';
 
 const statusEl = document.getElementById('status');
 const mountEl = document.getElementById('session');
@@ -76,11 +76,19 @@ let userInteraction = null;
 // when the host notices — and the value it carries goes stale the moment it
 // is stored. The host's numbers are used only when the window reports
 // nothing, which is what a hidden panel looks like from inside.
+//
+// The size goes out in DEVICE pixels. The desktop is a grid of real pixels
+// and the canvas fills the panel at one desktop pixel per device pixel
+// (fit mode divides the CSS box by exactly dpr, see scaleMode below);
+// window.innerWidth is CSS px, so asking for the CSS size asked for a
+// smaller desktop than the panel has pixels — the picture then filled the
+// panel by growing, and everything looked huge on a scaled display.
 function currentViewport() {
-  const width = window.innerWidth || (viewport && viewport.widthPx) || 0;
-  const height = window.innerHeight || (viewport && viewport.heightPx) || 0;
-  const scale = window.devicePixelRatio || (viewport && viewport.devicePixelRatio) || 1;
-  return { width: clampDesktop(width), height: clampDesktop(height), scale };
+  const cssWidth = window.innerWidth || (viewport && viewport.widthPx) || 0;
+  const cssHeight = window.innerHeight || (viewport && viewport.heightPx) || 0;
+  const dpr = window.devicePixelRatio || (viewport && viewport.devicePixelRatio) || 1;
+  const size = physicalSize(cssWidth, cssHeight, dpr);
+  return { width: clampDesktop(size.width), height: clampDesktop(size.height), scale: dpr };
 }
 
 /**
@@ -163,6 +171,20 @@ function watchOwnViewport() {
   watchResolutionChanges();
 }
 
+// Display mode as a number the component understands (its ScreenScale:
+// Fit = 1, Full = 2, Real = 3 — Full stretches and is never wanted).
+function scaleMode() {
+  return (window.devicePixelRatio || 1) > 1 ? 1 : 3;
+}
+
+// The mode is chosen at creation from the current ratio; dragging the window
+// to a monitor with another ratio changes the ratio without changing the
+// element, so the mode has to follow — the component re-lays the canvas out
+// from scaleObservable.
+function syncScaleMode() {
+  if (userInteraction) userInteraction.setScale(scaleMode());
+}
+
 // Dragging to a monitor with different scaling changes devicePixelRatio while
 // the panel's pixel size may not change at all — and the desktop wants to
 // match the ratio, not just the box. matchMedia resolves one exact ratio, so
@@ -170,6 +192,7 @@ function watchOwnViewport() {
 function watchResolutionChanges() {
   const query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
   query.addEventListener('change', () => {
+    syncScaleMode();
     applyViewport();
     watchResolutionChanges();
   }, { once: true });
@@ -191,10 +214,22 @@ async function main() {
   // subscription never fired at all, and the page hung on
   // "Connecting…" forever.
   const sessionEl = document.createElement('iron-remote-desktop');
-  // scale="real" — pixel for pixel: the resolution is requested to match
-  // the panel size, so there is nothing to fit with scaling. flexcenter
-  // centers the picture if the server refused to change the resolution.
-  sessionEl.setAttribute('scale', 'real');
+  // The display mode depends on the display's own scaling:
+  //
+  //   dpr = 1   — "real": desktop px land on device px one for one, and if
+  //               the server refused to change the resolution the old
+  //               picture stays whole and centered rather than stretched.
+  //   dpr > 1   — "fit": the desktop was requested in device pixels and the
+  //               canvas is CSS-scaled by exactly 1/dpr — that is still one
+  //               desktop pixel per device pixel, just not written at CSS
+  //               dimensions. "real" on a scaled display draws CSS-sized
+  //               pixels over the panel, i.e. physically 1.5x too big at
+  //               150%, which is the stretched picture the rdp.html comment
+  //               warns about; the component itself knows no dpr at all.
+  //
+  // flexcenter centers the picture in both modes. A move to a monitor with
+  // another ratio switches the mode live; see syncScaleMode.
+  sessionEl.setAttribute('scale', scaleMode());
   sessionEl.setAttribute('flexcenter', '');
   const ready = new Promise((resolve) => {
     sessionEl.addEventListener('ready', (event) => resolve(event.detail.irgUserInteraction), { once: true });

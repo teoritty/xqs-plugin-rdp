@@ -14,6 +14,20 @@
 // goes to the smaller, so the choice is deterministic.
 const FACTORS = [100, 140, 180];
 
+// The desktop is measured in device pixels, and the viewer maps one desktop
+// pixel to one device pixel (fit mode scales the canvas by exactly 1/dpr, so
+// the two agree). window.innerWidth is CSS px — on a 150% display that is 2/3
+// of the device px. Requesting the CSS size asks for a small desktop and the
+// picture then fills the big physical panel by growing, which is what makes
+// everything look huge after a resize.
+export function physicalSize(cssWidth, cssHeight, devicePixelRatio) {
+  const dpr = Number(devicePixelRatio) || 1;
+  return {
+    width: Math.round((Number(cssWidth) || 0) * dpr),
+    height: Math.round((Number(cssHeight) || 0) * dpr),
+  };
+}
+
 export function scaleFactorPercent(devicePixelRatio) {
   const dpr = Number(devicePixelRatio) || 1;
   let best = FACTORS[0];

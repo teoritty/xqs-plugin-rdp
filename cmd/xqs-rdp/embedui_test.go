@@ -63,6 +63,25 @@ func TestBootJsTracksOwnViewport(t *testing.T) {
 	}
 }
 
+// The desktop grid is device pixels and the component maps one desktop pixel
+// to one CSS pixel — it has no notion of dpr (no devicePixelRatio anywhere in
+// the vendored bundle). So the size must be requested in device pixels, and
+// on a scaled display the canvas must be CSS-fit by 1/dpr ("real" there draws
+// CSS pixels over the panel: a 1.5x picture on a 150% monitor, which is the
+// "everything huge after a resize" report).
+func TestBootJsSizesTheDesktopInDevicePixels(t *testing.T) {
+	src := readBootJS(t)
+	if !strings.Contains(src, "physicalSize(") {
+		t.Fatal("ui/boot.js must size the desktop as CSS px x dpr (physicalSize)")
+	}
+	if strings.Contains(src, "setAttribute('scale', 'real')") {
+		t.Fatal("ui/boot.js must not pin the display mode to real; on a scaled display that draws the picture at CSS dimensions and grows it by dpr")
+	}
+	if !strings.Contains(src, "scaleMode()") {
+		t.Fatal("ui/boot.js must pick fit/real by devicePixelRatio (scaleMode)")
+	}
+}
+
 // DesktopScaleFactor is a percent inside the Display Control channel (ironrdp
 // refuses to encode outside 100..=500, and the session ends over the failed
 // encode). boot.js must map devicePixelRatio through scaleFactorPercent
